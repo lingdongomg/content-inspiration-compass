@@ -15,7 +15,7 @@
 | 需求与方案冻结（PRD v0.2） | ✅ 完成 |
 | W1 采集源验证方案 + 本地数据栈 / 25 张表 / 探测脚本 | ✅ 完成（`w1/`） |
 | SDD 规格与任务树（OpenSpec） | ✅ 已就绪（`openspec/`） |
-| P0 产品开发（T0–T9） | 🚧 进行中：T0-F1 产品栈已完成，见任务清单 |
+| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座已完成（T0-F1…F4），下一步 T1 采集底座；见任务清单 |
 
 任务进度、勾选状态以 [`openspec/changes/tracklens-product/tasks.md`](openspec/changes/tracklens-product/tasks.md) 为准。
 
@@ -63,7 +63,7 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 
 | 服务 | 地址 | 说明 |
 |---|---|---|
-| Web 工作台 | http://127.0.0.1:3000 | 当前为 T0 占位首页，页面随 T0-F4 起逐步落地 |
+| Web 工作台 | http://127.0.0.1:3000 | T0-F4 前端基座：9 个模块占位页、空状态引导与 API 状态指示；业务页面随 T1–T8 逐步替换 |
 | API | http://127.0.0.1:8100 | 健康检查 `/api/health`（FastAPI 文档 `/docs`） |
 | PostgreSQL 16 + pgvector | 127.0.0.1:5433 | 用户/库 `tracklens`，本地默认密码见 `.env.example` |
 | Redis | 127.0.0.1:6380 | 任务队列与缓存（T1 起使用） |
