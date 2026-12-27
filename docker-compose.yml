@@ -12,7 +12,10 @@ x-app-env: &app-env
   LLM_API_BASE: ${LLM_API_BASE:-https://api.deepseek.com}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
-  LLM_DAILY_TOKEN_LIMIT: ${LLM_DAILY_TOKEN_LIMIT:-1000000}
+  # 留空表示未通过 env 指定 → 读取 app_settings（种子 1000000）；显式设置时 env 优先
+  LLM_DAILY_TOKEN_LIMIT: ${LLM_DAILY_TOKEN_LIMIT:-}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:3000,http://localhost:3000}
 
 services:
   postgres:

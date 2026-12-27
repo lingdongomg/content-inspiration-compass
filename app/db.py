@@ -51,9 +51,12 @@ def normalize_dsn(database_url: str) -> str:
     return database_url
 
 
-def connect(database_url: str) -> psycopg.Connection:
+def connect(database_url: str, *, connect_timeout: int | None = None) -> psycopg.Connection:
     """以 autocommit 模式连接；事务边界由 conn.transaction() 显式控制。"""
-    return psycopg.connect(normalize_dsn(database_url), autocommit=True)
+    kwargs: dict[str, object] = {"autocommit": True}
+    if connect_timeout is not None:
+        kwargs["connect_timeout"] = connect_timeout
+    return psycopg.connect(normalize_dsn(database_url), **kwargs)
 
 
 def load_migrations(migrations_dir: Path = MIGRATIONS_DIR) -> list[Migration]:

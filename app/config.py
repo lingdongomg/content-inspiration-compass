@@ -1,0 +1,96 @@
+"""应用配置（design.md D1/D2；T0-F3）。
+
+优先级约定：
+- 部署级与敏感项（数据库/Redis 地址、LLM Base/Key/Model、采集器地址）：只来自环境变量，不入库、不入日志；
+- 运行期可调项（如 llm.daily_token_limit）：env 显式提供 > app_settings 表 > 代码默认值。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from functools import lru_cache
+
+from pydantic import SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+LLM_DAILY_TOKEN_LIMIT_DEFAULT = 1_000_000
+_VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
+
+    app_env: str = "local"
+    database_url: str = "postgresql+psycopg://tracklens:tracklens_dev_only@postgres:5432/tracklens"
+    redis_url: str = "redis://redis:6379/0"
+    collector_base_url: str = "http://host.docker.internal:8000"
+
+    llm_api_base: str = "https://api.deepseek.com"
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = "deepseek-chat"
+    # None 表示未通过 env 显式设置 → 回落 app_settings 表 / 代码默认值
+    llm_daily_token_limit: int | None = None
+
+    log_level: str = "INFO"
+    cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
+
+    @field_validator("llm_daily_token_limit", mode="before")
+    @classmethod
+    def _empty_int_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("log_level")
+    @classmethod
+    def _normalize_log_level(cls, value: str) -> str:
+        level = value.strip().upper()
+        if level not in _VALID_LOG_LEVELS:
+            raise ValueError(f"LOG_LEVEL must be one of {sorted(_VALID_LOG_LEVELS)}")
+        return level
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def _read_app_setting(settings: Settings, key: str) -> object | None:
+    """从 app_settings 表读取运行期参数；数据库不可达或记录缺失时返回 None。"""
+    from app import db  # 延迟导入：配置模块导入时不触发数据库驱动初始化
+
+    try:
+        with db.connect(settings.database_url, connect_timeout=2) as conn:
+            row = conn.execute("SELECT value FROM app_settings WHERE key = %s", (key,)).fetchone()
+    except Exception as exc:  # noqa: BLE001 - 读不到配置不阻断服务启动/健康检查
+        logger.debug("read app_settings failed: key=%s error=%s", key, type(exc).__name__)
+        return None
+    if row is None or row[0] is None:
+        return None
+    raw = row[0]
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+    return raw
+
+
+def resolve_llm_daily_token_limit(settings: Settings) -> tuple[int, str]:
+    """返回 (每日 token 上限, 来源)；来源 ∈ {"env", "db", "default"}。"""
+    if settings.llm_daily_token_limit is not None:
+        return settings.llm_daily_token_limit, "env"
+    raw = _read_app_setting(settings, "llm.daily_token_limit")
+    if raw is not None:
+        try:
+            return int(raw), "db"
+        except (TypeError, ValueError):
+            logger.warning("invalid app_settings llm.daily_token_limit=%r; falling back to default", raw)
+    return LLM_DAILY_TOKEN_LIMIT_DEFAULT, "default"

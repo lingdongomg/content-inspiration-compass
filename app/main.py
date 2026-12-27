@@ -1,18 +1,45 @@
-"""TrackLens API 入口。
+"""TrackLens API 应用工厂（T0-F3）。
 
-T0-F1 仅提供最小可运行骨架与存活探针；
-T0-F3 将把这里扩展为应用工厂、配置、日志脱敏与统一错误模型，但保持 `GET /api/health` 的路径与语义不变。
+启动顺序：setup_logging → 异常处理器 → 中间件（RequestContext 在内、CORS 在外）→ 路由。
 """
 
+from __future__ import annotations
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import __version__
+from app.api import health as health_api
+from app.config import Settings, get_settings
+from app.errors import register_exception_handlers
+from app.logging import setup_logging
+from app.middleware import RequestContextMiddleware
 
 APP_NAME = "TrackLens API"
-APP_VERSION = "0.1.0"
-
-app = FastAPI(title=APP_NAME, version=APP_VERSION)
 
 
-@app.get("/api/health")
-def health() -> dict[str, str]:
-    """存活探针：T0 阶段不依赖数据库；数据层检查在 T0-F2/T0-F3 接入。"""
-    return {"status": "ok", "service": "api", "version": APP_VERSION}
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    setup_logging(settings.log_level)
+
+    app = FastAPI(title=APP_NAME, version=__version__)
+    app.state.settings = settings
+
+    register_exception_handlers(app)
+
+    # 中间件：后 add 的在外层。CORS 在最外层，保证 500 响应也带 CORS 头。
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
+    )
+
+    app.include_router(health_api.router)
+    return app
+
+
+app = create_app()

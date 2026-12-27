@@ -26,11 +26,11 @@
 
 ### 0.3 T0-F3 后端基座（FastAPI：配置、日志、错误、健康检查）
 
-- [ ] 0.3.1 [调研] 单机本地服务的安全与可运维需求：配置优先级（env > app_settings）、日志字段、错误响应结构
-- [ ] 0.3.2 [选项] 配置管理：A pydantic-settings  B 纯 os.environ 封装；错误模型：A 统一 envelope  B 默认 HTTPException
-- [ ] 0.3.3 [分析] 写 `docs/research/T0-F3.md`：接口返回规约（列表分页/筛选/错误）、日志脱敏字段清单、`/api/health` 检查项
-- [ ] 0.3.4 [实现] `app/main.py` 应用工厂、`app/config.py`、统一异常处理、结构化日志（Cookie/Authorization/Key 脱敏）、请求 ID、CORS（仅本机）
-- [ ] 0.3.5 [验证] 单测覆盖错误模型与脱敏；启动冒烟；日志抽样确认无密钥原文
+- [x] 0.3.1 [调研] 单机本地服务的安全与可运维需求：配置优先级（env > app_settings）、日志字段、错误响应结构
+- [x] 0.3.2 [选项] 配置管理：A pydantic-settings  B 纯 os.environ 封装；错误模型：A 统一 envelope  B 默认 HTTPException
+- [x] 0.3.3 [分析] 写 `docs/research/T0-F3.md`：接口返回规约（列表分页/筛选/错误）、日志脱敏字段清单、`/api/health` 检查项
+- [x] 0.3.4 [实现] `app/main.py` 应用工厂、`app/config.py`、统一异常处理、结构化日志（Cookie/Authorization/Key 脱敏）、请求 ID、CORS（仅本机）
+- [x] 0.3.5 [验证] 单测覆盖错误模型与脱敏；启动冒烟；日志抽样确认无密钥原文
 
 ### 0.4 T0-F4 前端基座与全局布局
 

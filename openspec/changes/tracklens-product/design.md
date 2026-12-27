@@ -33,17 +33,23 @@
 ├─ docker-compose.yml        # P0 产品栈：postgres + redis + api + worker + web
 ├─ .env.example              # 端口、LLM Key、预算、采集器地址（不提交真实值）
 ├─ app/                      # FastAPI 后端（Python 3.12）
-│  ├─ main.py                # 应用工厂、路由挂载、统一错误、/api/health
-│  ├─ config.py              # pydantic-settings，读 env 与 app_settings
-│  ├─ db.py                  # 连接池、事务、SQL 迁移 runner
+│  ├─ main.py                # 应用工厂、中间件装配、路由挂载
+│  ├─ config.py              # pydantic-settings；运行期参数解析（env > app_settings > 默认）
+│  ├─ db.py                  # 连接、事务、SQL 迁移 runner
+│  ├─ migrate.py             # 迁移 CLI：python -m app.migrate [migrate|status]
+│  ├─ logging.py             # JSON 日志、request_id 上下文、脱敏
+│  ├─ errors.py              # AppError 与统一错误信封 / 异常处理器
+│  ├─ middleware.py          # RequestContextMiddleware（X-Request-ID、访问日志、500 兜底）
+│  ├─ health.py              # 依赖健康检查（PostgreSQL / Redis）
 │  ├─ migrations/            # 001_baseline.sql（来自 w1/db/001_init.sql）、002_*.sql …
 │  ├─ models/                # SQLAlchemy 模型（与迁移一致，仅映射）
-│  ├─ api/                   # 路由层（accounts/works/inspirations/topics/jobs/...）
+│  ├─ api/                   # 路由层（health.py 已有；accounts/works/inspirations/topics/jobs/... 陆续加入）
 │  ├─ services/              # 领域逻辑：建档、标签分组、指标计算、导入导出
 │  ├─ collectors/            # CollectorAdapter 接口 + 各后端 + capability 路由 + mock
 │  ├─ analysis/              # 转写、聚类、意图标注、拆解、问答、预算守卫
 │  ├─ jobs/                  # 调度器与任务处理器（采集/快照/指标/分组重算/热词/聚类）
 │  └─ prompts/               # 版本化提示词（文件名含版本，如 breakdown_v1.md）
+├─ tests/                    # pytest 后端测试（T0-F3 起）
 ├─ web/                      # Next.js（App Router）+ TS + Tailwind + ECharts + TanStack Query
 ├─ w1/                       # W1 资产（已实测）；保留为验证记录
 ├─ docs/                     # PRD、W1 方案、research/ 调研与决策记录、decisions/ ADR
