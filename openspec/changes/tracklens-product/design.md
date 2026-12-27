@@ -57,7 +57,7 @@
 ### D2 数据与迁移：SQL-first
 
 - 以 `w1/db/001_init.sql` 为基线复制为 `app/migrations/001_baseline.sql`（同一份 DDL，避免两处漂移）。
-- 迁移由 `app/migrations/` 下按序 SQL 文件 + `schema_migrations(version, applied_at)` 表驱动；重复执行幂等（`IF NOT EXISTS` / `DROP ... IF EXISTS`），单文件事务包裹。
+- 迁移由 `app/migrations/` 下按序 SQL 文件 + `schema_migrations(version, name, checksum, applied_at)` 表驱动（runner：`app/db.py`，CLI：`python -m app.migrate [migrate|status]`）；重复执行幂等，单文件事务包裹，失败整体回滚；已应用文件 checksum 变化会被拒绝；P0 不提供自动 downgrade（回滚用备份恢复或新增补偿迁移）。api 容器启动时先执行迁移再启动 uvicorn，worker 依赖 api healthy。
 - 后续所有结构变更只允许新增 `002_*.sql`…，不修改已应用文件。
 - 应用层用 SQLAlchemy 2.0 Core/ORM 映射表；复杂指标/榜单 SQL 直接参数化 SQL 文件（可读、可测试）。
 - **备选**：Alembic 作为迁移框架——否决：模型自动生成迁移在 SQL-first 基线上引入双源；需要时可在 P1 引入且保留 SQL 迁移编号对齐。

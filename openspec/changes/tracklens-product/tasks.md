@@ -18,11 +18,11 @@
 
 ### 0.2 T0-F2 数据库迁移机制与基线
 
-- [ ] 0.2.1 [调研] 迁移工具选型要点：SQL-first runner vs Alembic 的长期维护差异与测试隔离方案
-- [ ] 0.2.2 [选项] A SQL 文件 + schema_migrations runner  B Alembic 自动生成迁移
-- [ ] 0.2.3 [分析] 写 `docs/research/T0-F2.md`：确定迁移文件命名、事务粒度、幂等约定、测试库策略
-- [ ] 0.2.4 [实现] 复制 `w1/db/001_init.sql` 为 `app/migrations/001_baseline.sql`；实现迁移 runner 与 `app_settings` 初始配置
-- [ ] 0.2.5 [验证] 空库迁移到最新成功、重复执行幂等；表数量为 25 且与 001 基线一致；失败时回滚单文件事务
+- [x] 0.2.1 [调研] 迁移工具选型要点：SQL-first runner vs Alembic 的长期维护差异与测试隔离方案
+- [x] 0.2.2 [选项] A SQL 文件 + schema_migrations runner  B Alembic 自动生成迁移
+- [x] 0.2.3 [分析] 写 `docs/research/T0-F2.md`：确定迁移文件命名、事务粒度、幂等约定、测试库策略
+- [x] 0.2.4 [实现] 复制 `w1/db/001_init.sql` 为 `app/migrations/001_baseline.sql`；实现迁移 runner 与 `app_settings` 初始配置
+- [x] 0.2.5 [验证] 空库迁移到最新成功、重复执行幂等；表数量为 25 且与 001 基线一致；失败时回滚单文件事务
 
 ### 0.3 T0-F3 后端基座（FastAPI：配置、日志、错误、健康检查）
 

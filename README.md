@@ -70,6 +70,8 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 | 采集器（外部） | `host.docker.internal:8000` | 不在本 compose 内；按 W1 方案部署登录态采集器 |
 
 > 注意：W1 基础栈（`w1/compose`）与产品栈端口相同，不要同时启动；使用产品栈前先停 W1 栈（`cd w1/compose && docker compose down`）。业务功能尚未上线，进度以任务清单为准。
+>
+> api 容器启动时会自动执行数据库迁移（`app/migrations/`，SQL-first，记录在 `schema_migrations`）；也可手动执行 `docker exec tracklens-api python -m app.migrate status` 查看迁移状态。
 
 W1 基础栈（采集器验证期使用）：
 
