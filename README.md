@@ -64,7 +64,7 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 
 | 服务 | 地址 | 说明 |
 |---|---|---|
-| Web 工作台 | http://127.0.0.1:3000 | T0-F4 前端基座：9 个模块占位页、空状态引导与 API 状态指示；业务页面随 T1–T8 逐步替换 |
+| Web 工作台 | http://127.0.0.1:3000 | 前端基座 + `/accounts` 账号添加与自动建档（T2-F1）已可用；填写 `COLLECTOR_API_KEY` 后粘贴抖音主页链接即可建档并查看最近作品 |
 | API | http://127.0.0.1:8100 | 健康检查 `/api/health`（FastAPI 文档 `/docs`） |
 | PostgreSQL 16 + pgvector | 127.0.0.1:5433 | 用户/库 `tracklens`，本地默认密码见 `.env.example` |
 | Redis | 127.0.0.1:6380 | 任务队列与缓存（T1 起使用） |

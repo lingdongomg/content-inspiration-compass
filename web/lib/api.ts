@@ -126,3 +126,66 @@ export function resumeAccount(accountId: string): Promise<{ account_id: string; 
     { method: "POST" },
   );
 }
+
+export interface AccountSummary {
+  id: string;
+  platform: string;
+  sec_uid: string;
+  nickname: string | null;
+  avatar_url: string | null;
+  douyin_id: string | null;
+  bio: string | null;
+  verified: boolean;
+  followers: number | null;
+  following_count: number | null;
+  total_likes: number | null;
+  works_count: number | null;
+  role: string;
+  status: string;
+  build_status: "pending" | "ready" | "failed";
+  build_error: string | null;
+  note: string | null;
+  track_id: string | null;
+  last_synced_at: string | null;
+}
+
+export interface RecentWork {
+  work_id: string;
+  title: string | null;
+  cover_url: string | null;
+  web_url: string | null;
+  publish_time: string | null;
+  duration_sec: number | null;
+  stats: { digg: number; comment: number; collect: number; share: number };
+}
+
+export interface AccountDetail extends AccountSummary {
+  recent_works: RecentWork[];
+}
+
+export interface AddAccountResult {
+  account: AccountSummary;
+  created: boolean;
+  job_id: string | null;
+  resolved_sec_uid: string;
+}
+
+export function addAccount(input: string, role?: string): Promise<AddAccountResult> {
+  return apiFetch<AddAccountResult>("/api/accounts", {
+    method: "POST",
+    body: JSON.stringify(role ? { input, role } : { input }),
+  });
+}
+
+export function getAccountDetail(accountId: string): Promise<AccountDetail> {
+  return apiFetch<AccountDetail>(`/api/accounts/${encodeURIComponent(accountId)}`, {}, { timeoutMs: 8_000 });
+}
+
+export function rebuildAccount(
+  accountId: string,
+): Promise<{ account_id: string; job_id: string | null; build_status: string }> {
+  return apiFetch<{ account_id: string; job_id: string | null; build_status: string }>(
+    `/api/accounts/${encodeURIComponent(accountId)}/rebuild`,
+    { method: "POST" },
+  );
+}

@@ -22,6 +22,10 @@ class HandlerResult:
 JobHandler = Callable[[JobRow], HandlerResult | None]
 
 
+class PermanentJobError(Exception):
+    """不可重试的业务性失败（如目标不存在/已弃用/状态不允许），任务直接进入 failed。"""
+
+
 @dataclass(frozen=True)
 class FailureInfo:
     error: str
@@ -57,6 +61,8 @@ class HandlerRegistry:
 
 def failure_info_from_exception(exc: BaseException) -> FailureInfo:
     """把 handler 抛出的异常转换为失败记录；CollectorError 沿用其 retryable/retry_after/status。"""
+    if isinstance(exc, PermanentJobError):
+        return FailureInfo(error=str(exc)[:2000], retryable=False)
     if isinstance(exc, CollectorError):
         return FailureInfo(
             error=f"{exc.code}: {exc.message}"[:2000],
@@ -71,17 +77,20 @@ def failure_info_from_exception(exc: BaseException) -> FailureInfo:
 def register_default_handlers(registry: HandlerRegistry) -> None:
     """业务 handler 的默认注册点。
 
-    T1-F3 阶段不注册任何业务 handler（account_sync/work_discover/work_detail/
-    work_snapshot/comment_sync 等由 T2/T3/T4/T6 各自模块实现后在此登记）；
-    调度器只会在对应 handler 存在时启用对应定时 tick。
+    - account_sync（T2-F1）：延迟导入避免模块循环依赖；
+    - 其余 job_type（work_discover/work_detail/work_snapshot/comment_sync/hot_snapshot 等）
+      由 T3/T4/T6 模块实现后在此追加注册；调度器按 handler 存在与否自动启用对应定时 tick。
     """
-    return None
+    from app.accounts.handler import account_sync_handler
+
+    registry.register("account_sync", account_sync_handler)
 
 
 __all__ = [
     "HandlerResult",
     "JobHandler",
     "FailureInfo",
+    "PermanentJobError",
     "HandlerRegistry",
     "failure_info_from_exception",
     "register_default_handlers",

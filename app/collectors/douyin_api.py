@@ -113,10 +113,11 @@ class DouyinAPIBackend:
         wait = self._wait_sec
         return str(int(wait)) if float(wait).is_integer() else str(wait)
 
-    def _get(self, path: str, params: Mapping[str, str]) -> Any:
+    def _get(self, path: str, params: Mapping[str, str], *, wait: bool = True) -> Any:
         key = self._api_key()
         query = dict(params)
-        query["wait"] = self._wait_param()
+        if wait:
+            query["wait"] = self._wait_param()
         response: HttpResponse = self._http.get(
             f"{self._base_url}{path}",
             params=query,
@@ -250,6 +251,25 @@ class DouyinAPIBackend:
             if isinstance(item, Mapping)
         ]
         return Page(items=mapped, next_cursor=cursor, has_more=has_more)
+
+    # ------------------------------------------------------------------ 非协议辅助能力
+    def resolve_account_sec_uid(self, raw_input: str) -> str | None:
+        """用采集器本地链接识别端点（/api/v1/tools/parse-url）从分享文案/短链/视频链解析账号 sec_uid。
+
+        非 CollectorAdapter 协议必须方法：仅候选 A 后端提供，供 T2-F1 账号添加时按需回退使用。
+        仅当识别结果为 douyin 的 user 资源且 resource_id 形如 sec_uid 时返回，否则返回 None。
+        """
+        data = self._get("/api/v1/tools/parse-url", {"url": raw_input}, wait=False)
+        if not isinstance(data, Mapping):
+            return None
+        platform = str(data.get("platform") or "").lower()
+        resource = str(data.get("resource") or "").lower()
+        if platform != self._platform or resource not in ("user", "profile"):
+            return None
+        candidate = as_str(data.get("resource_id")) or as_str(data.get("handle"))
+        if candidate and candidate.startswith("MS4wLjABAAAA") and len(candidate) >= 24:
+            return candidate
+        return None
 
     # ------------------------------------------------------------------ 能力方法
     def fetch_profile(self, sec_uid: str) -> AccountProfile:

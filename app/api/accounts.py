@@ -7,14 +7,24 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, Field
 
 from app import db
+from app.accounts import service as accounts_service
 from app.config import Settings
-from app.errors import conflict, not_found
+from app.errors import AppError, bad_request, conflict, not_found
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
+
+
+class AccountCreateRequest(BaseModel):
+    input: str = Field(min_length=1, max_length=4096, description="抖音主页链接、分享口令或 sec_uid")
+    role: Literal["me", "benchmark", "cross", "observe"] = "benchmark"
+    track_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=500)
 
 _HINTS: dict[str, str | None] = {
     "active": None,
@@ -84,3 +94,48 @@ def resume(account_id: str, request: Request) -> dict:
         if status != "active":
             conn.execute("UPDATE accounts SET status = 'active' WHERE id = %s", (normalized,))
     return {"account_id": normalized, "status": "active"}
+
+
+@router.post("", status_code=201)
+def create_account(payload: AccountCreateRequest, request: Request, response: Response) -> dict:
+    """添加账号并入队自动建档：新建返回 201；已存在返回 200（幂等，不新增行）。"""
+    with _connect(request) as conn:
+        try:
+            result = accounts_service.add_account(
+                conn,
+                payload.input,
+                role=payload.role,
+                note=payload.note,
+                track_id=str(payload.track_id) if payload.track_id else None,
+            )
+        except accounts_service.AccountInputError as exc:
+            raise AppError("INVALID_ACCOUNT_INPUT", str(exc), status_code=400) from None
+        except accounts_service.TrackNotFoundError:
+            raise bad_request("指定的赛道不存在", details={"track_id": str(payload.track_id)}) from None
+    if not result["created"]:
+        response.status_code = 200
+    return result
+
+
+@router.get("/{account_id}")
+def account_detail(account_id: str, request: Request) -> dict:
+    """账号详情：基础资料、建档状态与最近作品（≤10 条）。"""
+    normalized = _parse_account_id(account_id)
+    with _connect(request) as conn:
+        detail = accounts_service.get_account_detail(conn, normalized)
+    if detail is None:
+        raise not_found("account", account_id)
+    return detail
+
+
+@router.post("/{account_id}/rebuild")
+def rebuild(account_id: str, request: Request) -> dict:
+    """建档失败或未完成时重新入队 account_sync（已弃用账号不可重建）。"""
+    normalized = _parse_account_id(account_id)
+    with _connect(request) as conn:
+        try:
+            return accounts_service.rebuild_account(conn, normalized)
+        except accounts_service.AccountNotFoundError:
+            raise not_found("account", account_id) from None
+        except accounts_service.AccountDroppedError:
+            raise conflict("已弃用的账号不可重新建档", details={"account_id": normalized}) from None

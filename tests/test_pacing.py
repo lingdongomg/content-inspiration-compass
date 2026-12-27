@@ -226,11 +226,14 @@ def test_paced_http_client_real_time_gaps_and_audit(caplog):
             assert resp.status == 200
 
     assert len(stamps) == 3
-    assert stamps[1] - stamps[0] >= 0.05
-    assert stamps[2] - stamps[1] >= 0.05
+    # 服务端到达时间包含首包连接建立抖动（首个请求比放行时刻晚数十毫秒），故这里只做宽松下界断言；
+    # 精确的节拍由审计日志（签发时计算出的 interval_ms ≥ 最小间隔）与确定性假时钟测试保证。
+    assert stamps[1] - stamps[0] >= 0.02
+    assert stamps[2] - stamps[1] >= 0.02
     records = [r for r in caplog.records if getattr(r, "event", None) == "collector_rate_limit_grant"]
     assert len(records) == 3
     assert all(r.interval_ms >= 60.0 for r in records)  # ≥ 最小间隔 0.06s
+    assert records[1].waited_ms > 0 and records[2].waited_ms > 0
 
 
 def test_settings_rate_limit_defaults_env_override_and_validation(monkeypatch):

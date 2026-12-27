@@ -29,7 +29,7 @@ SCHEDULER_TZ = "Asia/Shanghai"
 
 def _active_account_ids(conn: Any) -> list[str]:
     rows = conn.execute(
-        "SELECT id::text FROM accounts WHERE status = 'active' AND role <> 'dropped' ORDER BY created_at ASC"
+        "SELECT id::text FROM accounts WHERE status = 'active' AND role <> 'dropped' AND build_status = 'ready' ORDER BY created_at ASC"
     ).fetchall()
     return [row[0] for row in rows]
 
