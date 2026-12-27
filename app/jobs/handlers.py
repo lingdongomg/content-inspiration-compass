@@ -1,0 +1,88 @@
+"""任务 Handler 契约与异常分类（T1-F3）。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from app.collectors import CollectorError
+from app.jobs.queue import JOB_TYPES, JobRow
+
+
+@dataclass(frozen=True)
+class HandlerResult:
+    """handler 成功返回的执行元数据，写入 collection_attempts。"""
+
+    items_count: int = 0
+    adapter: str | None = None
+    http_status: int | None = None
+    request_info: dict[str, Any] | None = None
+
+
+JobHandler = Callable[[JobRow], HandlerResult | None]
+
+
+@dataclass(frozen=True)
+class FailureInfo:
+    error: str
+    retryable: bool
+    retry_after: float | None = None
+    http_status: int | None = None
+
+
+class HandlerRegistry:
+    """job_type → handler 的注册表；同一 job_type 只允许注册一次。"""
+
+    def __init__(self) -> None:
+        self._handlers: dict[str, JobHandler] = {}
+
+    def register(self, job_type: str, handler: JobHandler) -> None:
+        if job_type not in JOB_TYPES:
+            raise ValueError(f"unknown job_type: {job_type!r}")
+        if not callable(handler):
+            raise ValueError("handler must be callable")
+        if job_type in self._handlers:
+            raise ValueError(f"handler already registered for job_type '{job_type}'")
+        self._handlers[job_type] = handler
+
+    def get(self, job_type: str) -> JobHandler | None:
+        return self._handlers.get(job_type)
+
+    def job_types(self) -> frozenset[str]:
+        return frozenset(self._handlers)
+
+    def __contains__(self, job_type: object) -> bool:
+        return job_type in self._handlers
+
+
+def failure_info_from_exception(exc: BaseException) -> FailureInfo:
+    """把 handler 抛出的异常转换为失败记录；CollectorError 沿用其 retryable/retry_after/status。"""
+    if isinstance(exc, CollectorError):
+        return FailureInfo(
+            error=f"{exc.code}: {exc.message}"[:2000],
+            retryable=bool(exc.retryable),
+            retry_after=float(exc.retry_after) if exc.retry_after is not None else None,
+            http_status=getattr(exc, "status", None),
+        )
+    # 未知异常：按可重试处理（可能是临时故障），重试耗尽后进入 dead
+    return FailureInfo(error=f"{type(exc).__name__}: {exc}"[:2000], retryable=True)
+
+
+def register_default_handlers(registry: HandlerRegistry) -> None:
+    """业务 handler 的默认注册点。
+
+    T1-F3 阶段不注册任何业务 handler（account_sync/work_discover/work_detail/
+    work_snapshot/comment_sync 等由 T2/T3/T4/T6 各自模块实现后在此登记）；
+    调度器只会在对应 handler 存在时启用对应定时 tick。
+    """
+    return None
+
+
+__all__ = [
+    "HandlerResult",
+    "JobHandler",
+    "FailureInfo",
+    "HandlerRegistry",
+    "failure_info_from_exception",
+    "register_default_handlers",
+]

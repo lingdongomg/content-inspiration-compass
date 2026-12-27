@@ -63,11 +63,11 @@
 
 ### 1.3 T1-F3 采集任务队列、调度与重试
 
-- [ ] 1.3.1 [调研] 单机 30–100 账号的负载画像（QPS、任务量、峰值），比较独立 worker 进程内调度与 Celery 的复杂度
-- [ ] 1.3.2 [选项] A Postgres 任务表 + 进程内 worker（APScheduler 入队） B Celery + Redis 队列
-- [ ] 1.3.3 [分析] 写 `docs/research/T1-F3.md`：任务状态机、去重键规范、优先级与调度节拍、退避公式、崩溃恢复策略
-- [ ] 1.3.4 [实现] 任务入队/去重/认领/完成/失败/重试服务；APScheduler 定时任务（账号同步、作品发现、快照、热榜）；worker 主循环；`collection_attempts` 记账
-- [ ] 1.3.5 [验证] 单测状态机与 dedupe；集成测试：重复入队只 1 条、连续失败 3 次转 dead、worker 重启后 queued/running 任务恢复处理、attempts 记录完整
+- [x] 1.3.1 [调研] 单机 30–100 账号的负载画像（QPS、任务量、峰值），比较独立 worker 进程内调度与 Celery 的复杂度
+- [x] 1.3.2 [选项] A Postgres 任务表 + 进程内 worker（APScheduler 入队） B Celery + Redis 队列
+- [x] 1.3.3 [分析] 写 `docs/research/T1-F3.md`：任务状态机、去重键规范、优先级与调度节拍、退避公式、崩溃恢复策略
+- [x] 1.3.4 [实现] 任务入队/去重/认领/完成/失败/重试服务；APScheduler 定时任务（账号同步、作品发现、快照、热榜）；worker 主循环；`collection_attempts` 记账
+- [x] 1.3.5 [验证] 单测状态机与 dedupe；集成测试：重复入队只 1 条、连续失败 3 次转 dead、worker 重启后 queued/running 任务恢复处理、attempts 记录完整
 
 ### 1.4 T1-F4 频控、登录态与暂停熔断
 
