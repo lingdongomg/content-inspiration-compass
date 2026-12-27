@@ -1,0 +1,51 @@
+{
+  "_comment": [
+    "W1 采集器能力映射模板：路径与参数名因采集器版本/部署方式而异，必须先执行",
+    "  python probe_collector.py --discover --grep douyin",
+    "从采集器 /openapi.json（或 /docs）确认后，把下面每个 path/params 填成真实值再跑探测。",
+    "占位符：{sec_uid} 账号 sec_uid；{work_id} 作品 aweme_id；{cursor} 分页游标（可选）。",
+    "list_path 指向响应 JSON 里条目数组的位置，点号分隔；留空表示响应根即数组。",
+    "params 里值为空字符串的键会被忽略；id_field/cursor_field 指向列表里取 ID 与下一页游标的字段。"
+  ],
+  "auth": {
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "api_key_env": "COLLECTOR_API_KEY"
+  },
+  "sync_wait_param": "wait=1",
+  "capabilities": {
+    "profile": {
+      "method": "GET",
+      "path": "",
+      "params": { "sec_user_id": "{sec_uid}" },
+      "list_path": ""
+    },
+    "works": {
+      "method": "GET",
+      "path": "",
+      "params": { "sec_user_id": "{sec_uid}", "max_cursor": "{cursor}" },
+      "list_path": "",
+      "id_field": "aweme_id",
+      "cursor_field": "max_cursor"
+    },
+    "work_detail": {
+      "method": "GET",
+      "path": "",
+      "params": { "aweme_id": "{work_id}" },
+      "list_path": ""
+    },
+    "comments": {
+      "method": "GET",
+      "path": "",
+      "params": { "aweme_id": "{work_id}", "cursor": "{cursor}" },
+      "list_path": "",
+      "cursor_field": "cursor"
+    },
+    "hot_board": {
+      "method": "GET",
+      "path": "",
+      "params": {},
+      "list_path": ""
+    }
+  }
+}

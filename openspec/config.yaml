@@ -1,0 +1,45 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  项目：灵感罗盘 TrackLens —— 面向短视频创作者的「同赛道内容创作情报工作台」（仅抖音，P0）。
+  产品主闭环：对标账号池（角色/标签/分组）→ 采集作品/快照/评论/热榜 → 指标与自建榜 → 评论区挖掘（聚类/需求/神评/问答）→ 灵感卡 → 选题卡 → 站外发布 → 自有账号数据回流复盘。
+  明确不做：自动发布、自动私信互动、群控、多平台（P1）、云托管与多租户。
+  权威输入：docs/PRD-v0.2-灵感罗盘-同赛道创作情报工作台.md、docs/W1-技术方案-采集源验证与数据模型.md、
+  openspec/changes/tracklens-product/design.md。
+  技术栈（已冻结）：FastAPI + PostgreSQL 16/pgvector + Redis + Next.js（TypeScript/Tailwind/ECharts/TanStack Query）；
+  本机 Docker Compose；采集器自托管（Douyin_TikTok_Download_API 主 / TikTokDownloader 备，按能力路由）；
+  LLM 为 DeepSeek 等 OpenAI 兼容接口（日 token 上限 + 记账熔断）；embedding 本地小模型；ASR 本地 faster-whisper。
+  端口：web 3000、api 8100、postgres 5433、redis 6380、采集器 8000（仅 127.0.0.1）。
+  已有资产：w1/compose/docker-compose.yml、w1/db/001_init.sql（25 张表）、w1/scripts/probe_collector.py、w1/collector_endpoints.example.json。
+  任务结构：大任务 tracklens-product → 模块 T0–T9 → 功能 T#-F# → 五类子任务 [调研][选项][分析][实现][验证]；
+  调研/选项/分析未完成不得进入实现；分析产物写入 docs/research/<模块>-<功能>.md。
+
+rules:
+  proposal:
+    - 必须写明 In Scope / Out of Scope，并映射到 PRD v0.2 的模块
+    - 只写 why / what，不写实现细节
+  specs:
+    - 每条 Requirement 使用 SHALL 或 MUST；每个 Scenario 必须含 WHEN 与 THEN
+    - 场景必须可验证（具体数值、边界、可观察结果），禁止「体验良好」等模糊表述
+  design:
+    - 每个关键决策记录备选方案与否决理由
+    - 数据模型变更必须给出迁移文件路径与幂等说明
+  tasks:
+    - 按「大任务 → 模块 T# → 功能 T#-F# → 子任务」四级编号
+    - 每个功能固定包含 [调研][选项][分析][实现][验证] 五类子任务；前三项未勾选不得开始实现
+    - 子任务粒度不超过半天，且每条可独立验证
+
+operations:
+  apply:
+    guidance:
+      - 每完成一个子任务立即在 tasks.md 勾选 [x]，并在当日 docs/progress/ 日志记录结果与证据
+      - 调研/选项/分析结论写入 docs/research/<模块>-<功能>.md，未落文档不得视为完成
+      - 每个模块完成后运行一次 openspec validate 与对应测试，再进入下一模块
+  archive:
+    guidance:
+      - 归档前确认 validate 通过且 tasks.md 全部勾选，未完成项须写明原因与后续去向
+      - 归档后确认 openspec/specs/ 中出现 9 个 capability 的合并规格

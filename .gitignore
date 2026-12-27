@@ -1,0 +1,40 @@
+# 本地数据、密钥与构建产物
+.env
+.env.*
+!.env.example
+data/
+*.pem
+*.key
+
+# OpenSpec / 编辑器（本地）
+.workbuddy/
+.claude/
+.idea/
+.vscode/
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+out/
+next-env.d.ts
+npm-debug.log*
+
+# W1 本地数据卷、私密配置与报告
+w1/compose/pgdata/
+w1/compose/redisdata/
+w1/scripts/collector_endpoints.json
+w1/scripts/w1_probe_report.json
+
+# 采集/转写缓存
+tmp/
+media/
