@@ -632,3 +632,132 @@ export function getProfileCard(accountId: string, days: 7 | 30 | 90): Promise<Pr
     { timeoutMs: 10_000 },
   );
 }
+
+// --------------------------------------------------------------------------- 账号池列表、批量操作与导出（T2-F6）
+
+export interface AccountTagSummary {
+  id: string;
+  name: string;
+  kind: TagKind;
+  category: string | null;
+  color: string | null;
+}
+
+export interface AccountGroupSummary {
+  id: string;
+  name: string;
+  kind: GroupKind;
+}
+
+export interface AccountListItem extends AccountSummary {
+  created_at: string;
+  size_tag: string | null;
+  size_label: string | null;
+  posts_30d: number;
+  weekly_posts_30d: number;
+  burst_sample_30d: number;
+  burst_viral_30d: number;
+  burst_rate_30d: number | null;
+  burst_label: string | null;
+  tags: AccountTagSummary[];
+  groups: AccountGroupSummary[];
+}
+
+export interface AccountListResult {
+  items: AccountListItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
+export type AccountListSort = "created_at" | "followers" | "last_synced_at" | "nickname" | "burst_rate_30d";
+
+export interface AccountListQuery {
+  role?: string;
+  status?: string;
+  size?: string;
+  tags?: string;
+  tag_match?: "all" | "any";
+  groups?: string;
+  group_match?: "any" | "all";
+  q?: string;
+  sort?: AccountListSort;
+  order?: "asc" | "desc";
+  page?: number;
+  page_size?: number;
+}
+
+function buildAccountQueryString(query: AccountListQuery, includePaging: boolean): string {
+  const params = new URLSearchParams();
+  const entries: [string, string | number | undefined][] = [
+    ["role", query.role],
+    ["status", query.status],
+    ["size", query.size],
+    ["tags", query.tags],
+    ["tag_match", query.tags ? query.tag_match : undefined],
+    ["groups", query.groups],
+    ["group_match", query.groups ? query.group_match : undefined],
+    ["q", query.q?.trim() || undefined],
+    ["sort", query.sort],
+    ["order", query.order],
+  ];
+  if (includePaging) {
+    entries.push(["page", query.page], ["page_size", query.page_size]);
+  }
+  for (const [key, value] of entries) {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  return params.toString();
+}
+
+export function listAccounts(query: AccountListQuery): Promise<AccountListResult> {
+  const qs = buildAccountQueryString(query, true);
+  return apiFetch<AccountListResult>(`/api/accounts${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export type BatchAccountAction =
+  | "add_tags"
+  | "remove_tags"
+  | "add_to_groups"
+  | "remove_from_groups"
+  | "set_role"
+  | "pause"
+  | "resume";
+
+export interface BatchAccountsInput {
+  account_ids: string[];
+  action: BatchAccountAction;
+  tag_ids?: string[];
+  group_ids?: string[];
+  role?: AccountRole;
+}
+
+export interface BatchSkippedItem {
+  account_id: string;
+  reason: string;
+}
+
+export interface BatchAccountsResult {
+  action: BatchAccountAction;
+  requested: number;
+  matched: number;
+  affected: number;
+  skipped: BatchSkippedItem[];
+  cancelled_jobs: number;
+  demoted_me_account_id: string | null;
+}
+
+export function batchAccounts(input: BatchAccountsInput): Promise<BatchAccountsResult> {
+  return apiFetch<BatchAccountsResult>("/api/accounts/batch", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function buildAccountExportUrl(query: AccountListQuery): string {
+  const qs = buildAccountQueryString(query, false);
+  return `${API_BASE_URL}/api/accounts/export${qs ? `?${qs}` : ""}`;
+}

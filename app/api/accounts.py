@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import db
+from app.accounts import pool as accounts_pool
 from app.accounts import service as accounts_service
 from app.config import Settings
 from app.errors import AppError, bad_request, conflict, not_found
@@ -31,6 +33,22 @@ class AccountUpdateRequest(BaseModel):
     role: Literal["me", "benchmark", "cross", "observe", "dropped"] | None = None
     status: Literal["active", "paused"] | None = None
     note: str | None = Field(default=None, max_length=500)
+
+
+class BatchAccountsRequest(BaseModel):
+    account_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    action: Literal[
+        "add_tags",
+        "remove_tags",
+        "add_to_groups",
+        "remove_from_groups",
+        "set_role",
+        "pause",
+        "resume",
+    ]
+    tag_ids: list[uuid.UUID] | None = Field(default=None, max_length=100)
+    group_ids: list[uuid.UUID] | None = Field(default=None, max_length=100)
+    role: Literal["me", "benchmark", "cross", "observe", "dropped"] | None = None
 
 _HINTS: dict[str, str | None] = {
     "active": None,
@@ -142,6 +160,116 @@ def create_account(payload: AccountCreateRequest, request: Request, response: Re
     if not result["created"]:
         response.status_code = 200
     return result
+
+
+@router.get("")
+def list_accounts(
+    request: Request,
+    role: str | None = None,
+    status: str | None = None,
+    size: str | None = None,
+    tags: str | None = None,
+    tag_match: Literal["all", "any"] = "all",
+    groups: str | None = None,
+    group_match: Literal["any", "all"] = "any",
+    q: str | None = None,
+    sort: Literal["created_at", "followers", "last_synced_at", "nickname", "burst_rate_30d"] = "created_at",
+    order: Literal["asc", "desc"] | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    """账号池列表：多维筛选（角色/状态/量级/标签/分组/关键词）+ 排序 + 分页。
+
+    多个取值用英文逗号分隔；标签/分组筛选只认 confirmed 标签与已有成员关系。
+    """
+    with _connect(request) as conn:
+        try:
+            filters = accounts_pool.parse_filters(
+                role=role,
+                status=status,
+                size=size,
+                tags=tags,
+                tag_match=tag_match,
+                groups=groups,
+                group_match=group_match,
+                q=q,
+            )
+            return accounts_pool.list_accounts(
+                conn,
+                filters,
+                sort=sort,
+                order=order,
+                page=page,
+                page_size=page_size,
+            )
+        except accounts_pool.PoolValidationError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.get("/export")
+def export_accounts(
+    request: Request,
+    role: str | None = None,
+    status: str | None = None,
+    size: str | None = None,
+    tags: str | None = None,
+    tag_match: Literal["all", "any"] = "all",
+    groups: str | None = None,
+    group_match: Literal["any", "all"] = "any",
+    q: str | None = None,
+    sort: Literal["created_at", "followers", "last_synced_at", "nickname", "burst_rate_30d"] = "created_at",
+    order: Literal["asc", "desc"] | None = None,
+) -> Response:
+    """按与列表相同的筛选/排序条件导出全部匹配账号（CSV，UTF-8 BOM，含公式注入防护）。"""
+    with _connect(request) as conn:
+        try:
+            filters = accounts_pool.parse_filters(
+                role=role,
+                status=status,
+                size=size,
+                tags=tags,
+                tag_match=tag_match,
+                groups=groups,
+                group_match=group_match,
+                q=q,
+            )
+            items = accounts_pool.export_accounts(conn, filters, sort=sort, order=order)
+        except accounts_pool.PoolValidationError as exc:
+            raise bad_request(str(exc)) from None
+    content = accounts_pool.accounts_to_csv(items)
+    filename = f"tracklens-accounts-{datetime.now().strftime('%Y%m%d-%H%M%S')}.csv"
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/batch")
+def batch_accounts(payload: BatchAccountsRequest, request: Request) -> dict:
+    """批量操作：add_tags / remove_tags / add_to_groups / remove_from_groups / set_role / pause / resume。
+
+    整批单事务执行；账号、标签、分组任一不存在则整批 404 拒绝（无部分写入）。
+    """
+    with _connect(request) as conn:
+        try:
+            return accounts_pool.batch_accounts(
+                conn,
+                account_ids=[str(value) for value in payload.account_ids],
+                action=payload.action,
+                tag_ids=[str(value) for value in payload.tag_ids] if payload.tag_ids is not None else None,
+                group_ids=[str(value) for value in payload.group_ids] if payload.group_ids is not None else None,
+                role=payload.role,
+            )
+        except accounts_pool.PoolNotFoundError as exc:
+            raise AppError(
+                "NOT_FOUND",
+                "资源不存在",
+                status_code=404,
+                details={"resource": exc.resource, "ids": exc.ids},
+            ) from None
+        except accounts_pool.PoolValidationError as exc:
+            raise bad_request(str(exc)) from None
 
 
 @router.get("/me-binding")
