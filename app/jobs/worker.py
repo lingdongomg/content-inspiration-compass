@@ -1,4 +1,4 @@
-"""Worker：认领并执行 collection_jobs（T1-F3）。"""
+"""Worker：认领并执行 collection_jobs（T1-F3/T1-F4）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import time
 from datetime import datetime
 
 from app import db
-from app.jobs import queue
+from app.collectors.pacing import account_scope
+from app.jobs import circuit, queue
 from app.jobs.handlers import HandlerRegistry, HandlerResult, failure_info_from_exception
 
 logger = logging.getLogger("tracklens.worker")
@@ -50,6 +51,7 @@ class Worker:
             if job is None:
                 return False
 
+            account_id = circuit.account_id_for_job(conn, job)
             handler = self._handlers.get(job.job_type)
             started = time.perf_counter()
 
@@ -69,10 +71,43 @@ class Worker:
                 return True
 
             try:
-                result = handler(job) or HandlerResult()
+                with account_scope(account_id):
+                    result = handler(job) or HandlerResult()
             except Exception as exc:  # noqa: BLE001 - 任务失败必须落库并继续循环
                 info = failure_info_from_exception(exc)
                 duration_ms = int((time.perf_counter() - started) * 1000)
+
+                if circuit.is_login_invalid_signal(exc):
+                    cancelled = 0
+                    if account_id:
+                        cancelled = circuit.mark_account_login_required(
+                            conn,
+                            account_id,
+                            now=current,
+                            reason=info.error,
+                        )
+                    queue.fail(
+                        conn,
+                        job,
+                        error=f"ACCOUNT_LOGIN_REQUIRED: {info.error}",
+                        retryable=False,
+                        http_status=info.http_status,
+                        duration_ms=duration_ms,
+                        now=current,
+                    )
+                    logger.error(
+                        "worker.job.login_required",
+                        extra={
+                            "event": "account_login_required",
+                            "job_id": job.id,
+                            "job_type": job.job_type,
+                            "account_id": account_id,
+                            "cancelled_jobs": cancelled,
+                            "error": info.error,
+                        },
+                    )
+                    return True
+
                 new_status = queue.fail(
                     conn,
                     job,
@@ -83,6 +118,17 @@ class Worker:
                     duration_ms=duration_ms,
                     now=current,
                 )
+                if circuit.is_collector_auth_error(exc):
+                    logger.error(
+                        "worker.job.collector_auth_error",
+                        extra={
+                            "event": "collector_auth_error",
+                            "job_id": job.id,
+                            "job_type": job.job_type,
+                            "hint": "check COLLECTOR_API_KEY / API key scopes",
+                            "error": info.error,
+                        },
+                    )
                 log = logger.warning if new_status == "queued" else logger.error
                 log(
                     "worker.job.failed",

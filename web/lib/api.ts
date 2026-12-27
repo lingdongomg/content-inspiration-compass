@@ -104,3 +104,25 @@ export interface ApiHealth {
 export function getApiHealth(timeoutMs = 3_000): Promise<ApiHealth> {
   return apiFetch<ApiHealth>("/api/health", {}, { timeoutMs });
 }
+
+export interface AccountCollectStatus {
+  account_id: string;
+  status: "active" | "paused" | "login_required" | "error" | "dropped";
+  action_required: boolean;
+  hint: string | null;
+}
+
+export function getAccountCollectStatus(accountId: string): Promise<AccountCollectStatus> {
+  return apiFetch<AccountCollectStatus>(
+    `/api/accounts/${encodeURIComponent(accountId)}/collect-status`,
+    {},
+    { timeoutMs: 5_000 },
+  );
+}
+
+export function resumeAccount(accountId: string): Promise<{ account_id: string; status: "active" }> {
+  return apiFetch<{ account_id: string; status: "active" }>(
+    `/api/accounts/${encodeURIComponent(accountId)}/resume`,
+    { method: "POST" },
+  );
+}

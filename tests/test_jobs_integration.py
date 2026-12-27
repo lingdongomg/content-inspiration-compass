@@ -1,20 +1,13 @@
-"""T1-F3 集成测试（本机 PostgreSQL，独立测试库 tracklens_test）。
+"""T1-F3 集成测试（本机 PostgreSQL，独立测试库 tracklens_test；夹具见 conftest.py）。
 
 覆盖：重复入队只 1 条、优先级/到期顺序、连续失败 3 次转 dead、不可重试转 failed、
 成功记账、worker 重启恢复（queued/running）、attempts 记录完整、调度 tick 与注册逻辑。
-
-数据库不可达时整个模块 skip；可通过 TEST_DATABASE_URL / TEST_PG_* 环境变量覆盖连接参数。
 """
 
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 
-import psycopg
-import pytest
-
-from app import db
 from app.collectors import CollectorConfigError, CollectorRequestError
 from app.jobs import queue
 from app.jobs.handlers import HandlerRegistry, HandlerResult
@@ -27,46 +20,7 @@ from app.jobs.scheduler import (
 )
 from app.jobs.worker import Worker
 
-TEST_DB_NAME = "tracklens_test"
 T0 = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
-
-
-def _connection_targets() -> tuple[str, str | None]:
-    explicit = os.environ.get("TEST_DATABASE_URL")
-    user = os.environ.get("TEST_PG_USER", "tracklens")
-    password = os.environ.get("TEST_PG_PASSWORD", "tracklens_dev_only")
-    host = os.environ.get("TEST_PG_HOST", "127.0.0.1")
-    port = os.environ.get("TEST_PG_PORT", "5433")
-    if explicit:
-        return explicit, None
-    dsn = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{TEST_DB_NAME}"
-    admin_dsn = f"postgresql://{user}:{password}@{host}:{port}/postgres"
-    return dsn, admin_dsn
-
-
-@pytest.fixture(scope="session")
-def test_dsn():
-    dsn, admin_dsn = _connection_targets()
-    try:
-        if admin_dsn:
-            with psycopg.connect(admin_dsn, autocommit=True, connect_timeout=3) as admin_conn:
-                admin_conn.execute(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}" WITH (FORCE)')
-                admin_conn.execute(f'CREATE DATABASE "{TEST_DB_NAME}"')
-        with db.connect(dsn) as conn:
-            db.migrate(conn)
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"PostgreSQL test database unavailable ({type(exc).__name__}); start the product stack first")
-    return dsn
-
-
-@pytest.fixture
-def conn(test_dsn):
-    with db.connect(test_dsn) as connection:
-        connection.execute(
-            "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts "
-            "RESTART IDENTITY CASCADE"
-        )
-        yield connection
 
 
 def _enqueue_hot(conn, **overrides) -> str | None:

@@ -11,7 +11,7 @@ import json
 import logging
 from functools import lru_cache
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://tracklens:tracklens_dev_only@postgres:5432/tracklens"
     redis_url: str = "redis://redis:6379/0"
     collector_base_url: str = "http://host.docker.internal:8000"
+
+    # 频控参数（T1-F4）：相邻请求随机间隔 [min, max] 秒；全局令牌桶容量与补充速率
+    collector_min_interval_sec: float = 2.0
+    collector_max_interval_sec: float = 8.0
+    collector_burst_capacity: int = 3
+    collector_refill_per_sec: float = 0.25
 
     llm_api_base: str = "https://api.deepseek.com"
     llm_api_key: SecretStr = SecretStr("")
@@ -51,6 +57,18 @@ class Settings(BaseSettings):
         if level not in _VALID_LOG_LEVELS:
             raise ValueError(f"LOG_LEVEL must be one of {sorted(_VALID_LOG_LEVELS)}")
         return level
+
+    @model_validator(mode="after")
+    def _validate_rate_limits(self) -> "Settings":
+        if self.collector_min_interval_sec <= 0:
+            raise ValueError("COLLECTOR_MIN_INTERVAL_SEC must be > 0")
+        if self.collector_max_interval_sec < self.collector_min_interval_sec:
+            raise ValueError("COLLECTOR_MAX_INTERVAL_SEC must be >= COLLECTOR_MIN_INTERVAL_SEC")
+        if self.collector_burst_capacity < 1:
+            raise ValueError("COLLECTOR_BURST_CAPACITY must be >= 1")
+        if self.collector_refill_per_sec <= 0:
+            raise ValueError("COLLECTOR_REFILL_PER_SEC must be > 0")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

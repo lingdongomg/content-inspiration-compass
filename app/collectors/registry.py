@@ -228,8 +228,23 @@ class CollectorRegistry:
         return expand_env_placeholders(raw.strip(), self._env).rstrip("/")
 
 
+def _build_default_http_client() -> JsonHttpClient:
+    """默认 HTTP 客户端：UrllibJsonClient + 频控包装（T1-F4，参数来自 Settings）。"""
+    from app.collectors.pacing import RateLimitedHttpClient, RateLimiter
+    from app.config import get_settings
+
+    settings = get_settings()
+    limiter = RateLimiter(
+        min_interval_sec=settings.collector_min_interval_sec,
+        max_interval_sec=settings.collector_max_interval_sec,
+        capacity=settings.collector_burst_capacity,
+        refill_per_sec=settings.collector_refill_per_sec,
+    )
+    return RateLimitedHttpClient(UrllibJsonClient(), limiter)
+
+
 @lru_cache(maxsize=1)
 def get_registry() -> CollectorRegistry:
-    """进程级默认注册表（路径可由 COLLECTOR_ENDPOINTS_PATH 覆盖）。"""
+    """进程级默认注册表（路径可由 COLLECTOR_ENDPOINTS_PATH 覆盖；HTTP 出口带频控）。"""
     path = os.environ.get("COLLECTOR_ENDPOINTS_PATH") or None
-    return CollectorRegistry.from_file(path)
+    return CollectorRegistry.from_file(path, http=_build_default_http_client())

@@ -1,4 +1,8 @@
-"""pytest 共享配置（T0-F3）：保证从仓库根导入 app 包，并清理宿主机同名环境变量干扰。"""
+"""pytest 共享配置与 PostgreSQL 测试库夹具。
+
+集成测试使用独立测试库 tracklens_test：每个测试会话开始 DROP/CREATE 并执行迁移；
+数据库不可达时相关测试自动 skip（可通过 TEST_DATABASE_URL 或 TEST_PG_* 环境变量覆盖连接参数）。
+"""
 
 from __future__ import annotations
 
@@ -6,15 +10,69 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# 避免宿主机同名环境变量干扰配置默认值测试
 for _key in (
     "LLM_DAILY_TOKEN_LIMIT",
     "LOG_LEVEL",
     "CORS_ORIGINS",
     "DATABASE_URL",
     "REDIS_URL",
+    "COLLECTOR_MIN_INTERVAL_SEC",
+    "COLLECTOR_MAX_INTERVAL_SEC",
+    "COLLECTOR_BURST_CAPACITY",
+    "COLLECTOR_REFILL_PER_SEC",
 ):
     os.environ.pop(_key, None)
+
+TEST_DB_NAME = "tracklens_test"
+TRUNCATE_SQL = (
+    "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts "
+    "RESTART IDENTITY CASCADE"
+)
+
+
+def _connection_targets() -> tuple[str, str | None]:
+    explicit = os.environ.get("TEST_DATABASE_URL")
+    if explicit:
+        return explicit, None
+    user = os.environ.get("TEST_PG_USER", "tracklens")
+    password = os.environ.get("TEST_PG_PASSWORD", "tracklens_dev_only")
+    host = os.environ.get("TEST_PG_HOST", "127.0.0.1")
+    port = os.environ.get("TEST_PG_PORT", "5433")
+    dsn = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{TEST_DB_NAME}"
+    admin_dsn = f"postgresql://{user}:{password}@{host}:{port}/postgres"
+    return dsn, admin_dsn
+
+
+@pytest.fixture(scope="session")
+def test_dsn():
+    from app import db
+
+    dsn, admin_dsn = _connection_targets()
+    try:
+        if admin_dsn:
+            import psycopg
+
+            with psycopg.connect(admin_dsn, autocommit=True, connect_timeout=3) as admin_conn:
+                admin_conn.execute(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}" WITH (FORCE)')
+                admin_conn.execute(f'CREATE DATABASE "{TEST_DB_NAME}"')
+        with db.connect(dsn, connect_timeout=3) as conn:
+            db.migrate(conn)
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"PostgreSQL test database unavailable ({type(exc).__name__}); start the product stack first")
+    return dsn
+
+
+@pytest.fixture
+def conn(test_dsn):
+    from app import db
+
+    with db.connect(test_dsn, connect_timeout=3) as connection:
+        connection.execute(TRUNCATE_SQL)
+        yield connection

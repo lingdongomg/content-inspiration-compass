@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app.api import accounts as accounts_api
 from app.api import health as health_api
 from app.config import Settings, get_settings
 from app.errors import register_exception_handlers
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(health_api.router)
+    app.include_router(accounts_api.router)
     return app
 
 
