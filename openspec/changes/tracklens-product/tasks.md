@@ -55,11 +55,11 @@
 
 ### 1.2 T1-F2 CollectorAdapter 抽象与后端实现
 
-- [ ] 1.2.1 [调研] 两个采集器实际响应结构差异、字段可用性（封面/时长/统计/评论父子关系）与错误码模式
-- [ ] 1.2.2 [选项] A 每后端一套独立实现 + 统一 DTO  B 单一后端 + 归一化层硬编码；能力路由：启动时静态解析 vs 每任务动态
-- [ ] 1.2.3 [分析] 写 `docs/research/T1-F2.md`：Adapter 接口定稿、五类 DTO、`capability → adapter` 路由配置格式、mock 策略
-- [ ] 1.2.4 [实现] `app/collectors/`：Protocol、`DouyinAPIBackend`、`TikTokDownloaderBackend`、`MockBackend`、registry 与能力未配置错误类型
-- [ ] 1.2.5 [验证] 契约测试：mock 后端五能力通过；路由测试（评论走 B、作品走 A）；真实账号各能力抽测 1 条并核对 DTO 字段
+- [x] 1.2.1 [调研] 两个采集器实际响应结构差异、字段可用性（封面/时长/统计/评论父子关系）与错误码模式
+- [x] 1.2.2 [选项] A 每后端一套独立实现 + 统一 DTO  B 单一后端 + 归一化层硬编码；能力路由：启动时静态解析 vs 每任务动态
+- [x] 1.2.3 [分析] 写 `docs/research/T1-F2.md`：Adapter 接口定稿、五类 DTO、`capability → adapter` 路由配置格式、mock 策略
+- [x] 1.2.4 [实现] `app/collectors/`：Protocol、`DouyinAPIBackend`、`TikTokDownloaderBackend`、`MockBackend`、registry 与能力未配置错误类型
+- [x] 1.2.5 [验证] 契约测试：mock 后端五能力通过；路由测试（评论走 B、作品走 A）；真实账号各能力抽测 1 条并核对 DTO 字段
 
 ### 1.3 T1-F3 采集任务队列、调度与重试
 
