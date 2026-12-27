@@ -15,7 +15,7 @@
 | 需求与方案冻结（PRD v0.2） | ✅ 完成 |
 | W1 采集源验证方案 + 本地数据栈 / 25 张表 / 探测脚本 | ✅ 完成（`w1/`） |
 | SDD 规格与任务树（OpenSpec） | ✅ 已就绪（`openspec/`） |
-| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座、T1 采集底座、T2 账号资产库（T2-F1…F6 全部完成）已完成；下一步 T3 作品库与指标；见任务清单 |
+| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座、T1 采集底座、T2 账号资产库已完成；T3 作品库与指标进行中（T3-F1 作品发现与快照追踪已完成）；见任务清单 |
 
 任务进度、勾选状态以 [`openspec/changes/tracklens-product/tasks.md`](openspec/changes/tracklens-product/tasks.md) 为准。
 
