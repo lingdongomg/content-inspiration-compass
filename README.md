@@ -15,7 +15,7 @@
 | 需求与方案冻结（PRD v0.2） | ✅ 完成 |
 | W1 采集源验证方案 + 本地数据栈 / 25 张表 / 探测脚本 | ✅ 完成（`w1/`） |
 | SDD 规格与任务树（OpenSpec） | ✅ 已就绪（`openspec/`） |
-| P0 产品开发（T0–T9） | 🚧 进行中，见任务清单 |
+| P0 产品开发（T0–T9） | 🚧 进行中：T0-F1 产品栈已完成，见任务清单 |
 
 任务进度、勾选状态以 [`openspec/changes/tracklens-product/tasks.md`](openspec/changes/tracklens-product/tasks.md) 为准。
 
@@ -51,16 +51,31 @@ openspec status --change tracklens-product      # 查看产物与任务状态
 openspec validate tracklens-product             # 校验规格与任务
 ```
 
-## 快速开始
+## 快速开始（当前为 T0 工程骨架）
 
-> 产品栈（T0）正在开发中，完整启动说明将随 T0 落地更新。当前仓库已包含 W1 的基础栈与数据模型：
+需要 Docker（Compose v2）。一条命令起 5 个服务，全部只绑定 `127.0.0.1`：
 
 ```bash
-# W1 基础栈：PostgreSQL 16 + pgvector、Redis
-cd w1/compose && docker compose up -d
+cp .env.example .env            # 可选：不复制也能用本地默认值启动
+docker compose up -d --build    # 首次构建 api 与 web 镜像
+curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","version":"0.1.0"}
 ```
 
-采集器与登录态、LLM 与 ASR 的配置说明见 W1 方案与后续的 `docs/runbook.md`。
+| 服务 | 地址 | 说明 |
+|---|---|---|
+| Web 工作台 | http://127.0.0.1:3000 | 当前为 T0 占位首页，页面随 T0-F4 起逐步落地 |
+| API | http://127.0.0.1:8100 | 健康检查 `/api/health`（FastAPI 文档 `/docs`） |
+| PostgreSQL 16 + pgvector | 127.0.0.1:5433 | 用户/库 `tracklens`，本地默认密码见 `.env.example` |
+| Redis | 127.0.0.1:6380 | 任务队列与缓存（T1 起使用） |
+| 采集器（外部） | `host.docker.internal:8000` | 不在本 compose 内；按 W1 方案部署登录态采集器 |
+
+> 注意：W1 基础栈（`w1/compose`）与产品栈端口相同，不要同时启动；使用产品栈前先停 W1 栈（`cd w1/compose && docker compose down`）。业务功能尚未上线，进度以任务清单为准。
+
+W1 基础栈（采集器验证期使用）：
+
+```bash
+cd w1/compose && docker compose up -d
+```
 
 ## 目录结构
 

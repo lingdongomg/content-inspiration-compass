@@ -10,11 +10,11 @@
 
 ### 0.1 T0-F1 产品栈（根 docker-compose 与 .env 约定）
 
-- [ ] 0.1.1 [调研] 梳理 `w1/compose` 与产品栈差异：服务清单、端口（3000/8100/5433/6380，采集器 8000）、数据卷复用方式
-- [ ] 0.1.2 [选项] A 复用并扩展 w1/compose vs B 新建根 compose（w1 仅作历史）——列出运维成本与升级影响
-- [ ] 0.1.3 [分析] 写 `docs/research/T0-F1.md`：定稿服务拓扑、端口、环境变量表与启动顺序
-- [ ] 0.1.4 [实现] 根 `docker-compose.yml`（postgres/redis/api/worker/web）+ `.env.example` + `Dockerfile`（api、web）+ Makefile 常用命令
-- [ ] 0.1.5 [验证] `docker compose up -d` 后所有服务健康；api `GET /api/health` 200；web 首页可打开；端口仅绑定 127.0.0.1
+- [x] 0.1.1 [调研] 梳理 `w1/compose` 与产品栈差异：服务清单、端口（3000/8100/5433/6380，采集器 8000）、数据卷复用方式
+- [x] 0.1.2 [选项] A 复用并扩展 w1/compose vs B 新建根 compose（w1 仅作历史）——列出运维成本与升级影响
+- [x] 0.1.3 [分析] 写 `docs/research/T0-F1.md`：定稿服务拓扑、端口、环境变量表与启动顺序
+- [x] 0.1.4 [实现] 根 `docker-compose.yml`（postgres/redis/api/worker/web）+ `.env.example` + `Dockerfile`（api、web）+ Makefile 常用命令
+- [x] 0.1.5 [验证] `docker compose up -d` 后所有服务健康；api `GET /api/health` 200；web 首页可打开；端口仅绑定 127.0.0.1
 
 ### 0.2 T0-F2 数据库迁移机制与基线
 
