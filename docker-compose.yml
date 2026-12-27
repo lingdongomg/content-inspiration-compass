@@ -9,6 +9,7 @@ x-app-env: &app-env
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tracklens}:${POSTGRES_PASSWORD:-tracklens_dev_only}@postgres:5432/${POSTGRES_DB:-tracklens}
   REDIS_URL: redis://redis:6379/0
   COLLECTOR_BASE_URL: ${COLLECTOR_BASE_URL:-http://host.docker.internal:8000}
+  COLLECTOR_API_KEY: ${COLLECTOR_API_KEY:-}
   LLM_API_BASE: ${LLM_API_BASE:-https://api.deepseek.com}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_MODEL: ${LLM_MODEL:-deepseek-chat}

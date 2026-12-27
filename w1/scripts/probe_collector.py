@@ -154,7 +154,11 @@ def call(base: str, cfg: dict, headers: dict, cap_name: str, ctx: dict, wait_par
         return {"ok": False, "status": status, "ms": ms, "count": 0,
                 "error": "202 异步返回：检查 sync_wait_param 配置或改用轮询 task_id"}
     if status != 200:
-        detail = body.get("detail") if isinstance(body, dict) else None
+        error_obj = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error_obj, dict):
+            detail = f"{error_obj.get('code')}: {error_obj.get('message')}"
+        else:
+            detail = body.get("detail") if isinstance(body, dict) else None
         return {"ok": False, "status": status, "ms": ms, "count": 0,
                 "error": f"HTTP {status}: {detail or str(body)[:200]}"}
     items, next_cursor = extract_list(body, cap)
@@ -200,6 +204,7 @@ def main() -> int:
     ap.add_argument("--accounts-file", default=None, help="每行一个 sec_uid 的文本文件")
     ap.add_argument("--out", default="w1_probe_report.json")
     ap.add_argument("--sleep-max", type=float, default=5.0, help="请求之间的最大随机间隔秒数（默认 5）")
+    ap.add_argument("--sleep-min", type=float, default=2.0, help="请求之间的最小随机间隔秒数（默认 2；真实登录态建议调大）")
     args = ap.parse_args()
 
     cfg = load_json(Path(args.config)) if Path(args.config).exists() else {}
@@ -249,7 +254,7 @@ def main() -> int:
         entry["capabilities"]["profile"] = {**r, "ok": profile_ok, "field_hints": fields_hint}
         note("profile", profile_ok)
 
-        time.sleep(random.uniform(2, max(2.0, args.sleep_max)))
+        time.sleep(random.uniform(args.sleep_min, max(args.sleep_min + 0.5, args.sleep_max)))
 
         r = call(args.base_url, cfg, headers, "works", ctx, wait_param)
         works_ok = r["ok"] and bool(r.get("list_detected")) and (r["count"] or 0) >= 1
@@ -259,7 +264,7 @@ def main() -> int:
         entry["capabilities"]["works"] = {**r, "ok": works_ok, "first_work_id": work_id}
         note("works", works_ok)
 
-        time.sleep(random.uniform(2, max(2.0, args.sleep_max)))
+        time.sleep(random.uniform(args.sleep_min, max(args.sleep_min + 0.5, args.sleep_max)))
 
         if work_id:
             r = call(args.base_url, cfg, headers, "work_detail", {**ctx, "work_id": work_id}, wait_param)
@@ -267,7 +272,7 @@ def main() -> int:
             r.pop("items", None); r.pop("body", None)
             entry["capabilities"]["work_detail"] = {**r, "ok": detail_ok, "work_id": work_id}
             note("work_detail", detail_ok)
-            time.sleep(random.uniform(2, max(2.0, args.sleep_max)))
+            time.sleep(random.uniform(args.sleep_min, max(args.sleep_min + 0.5, args.sleep_max)))
 
             r = call(args.base_url, cfg, headers, "comments", {**ctx, "work_id": work_id}, wait_param)
             comments_ok = r["ok"] and bool(r.get("list_detected")) and (r["count"] or 0) >= 1
@@ -287,7 +292,7 @@ def main() -> int:
 
         report["accounts"].append(entry)
         if idx < len(accounts) - 1:
-            time.sleep(random.uniform(2, max(2.0, args.sleep_max)))
+            time.sleep(random.uniform(args.sleep_min, max(args.sleep_min + 0.5, args.sleep_max)))
 
     # 热榜：全局能力，只探一次
     r = call(args.base_url, cfg, headers, "hot_board", {}, wait_param)

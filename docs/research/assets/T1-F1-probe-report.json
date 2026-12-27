@@ -1,0 +1,193 @@
+{
+  "generated_at": "2026-12-27T16:46:51+08:00",
+  "base_url": "http://127.0.0.1:8000",
+  "accounts": [
+    {
+      "sec_uid": "MS4wLjABAAAAw6TYfM7-7NTiOcVflQUIJS8rBxd-hIRm1knmiOeOSW72VG11qS7HlqNPEj0YKazO",
+      "capabilities": {
+        "profile": {
+          "ok": true,
+          "status": 200,
+          "ms": 85,
+          "count": 1,
+          "list_detected": false,
+          "next_cursor": null,
+          "error": null,
+          "field_hints": [
+            "nickname",
+            "follower",
+            "sec_uid",
+            "unique_id",
+            "signature"
+          ]
+        },
+        "works": {
+          "ok": true,
+          "status": 200,
+          "ms": 78,
+          "count": 8,
+          "list_detected": true,
+          "next_cursor": null,
+          "error": null,
+          "first_work_id": "7430726516528401698"
+        },
+        "work_detail": {
+          "ok": true,
+          "status": 200,
+          "ms": 402,
+          "count": 1,
+          "list_detected": false,
+          "next_cursor": null,
+          "error": null,
+          "work_id": "7430726516528401698"
+        },
+        "comments": {
+          "ok": true,
+          "status": 200,
+          "ms": 381,
+          "count": 9,
+          "list_detected": true,
+          "next_cursor": null,
+          "error": null,
+          "work_id": "7430726516528401698",
+          "reply_like_in_first_page": 0
+        }
+      }
+    },
+    {
+      "sec_uid": "MS4wLjABAAAAGhTVHcr1tmaen43gOCk7JxI2ZHioZL3UzgmydgHUFFQ",
+      "capabilities": {
+        "profile": {
+          "ok": true,
+          "status": 200,
+          "ms": 395,
+          "count": 1,
+          "list_detected": false,
+          "next_cursor": null,
+          "error": null,
+          "field_hints": [
+            "nickname",
+            "follower",
+            "sec_uid",
+            "unique_id",
+            "signature"
+          ]
+        },
+        "works": {
+          "ok": true,
+          "status": 200,
+          "ms": 715,
+          "count": 23,
+          "list_detected": true,
+          "next_cursor": null,
+          "error": null,
+          "first_work_id": "7415116323677556002"
+        },
+        "work_detail": {
+          "ok": true,
+          "status": 200,
+          "ms": 324,
+          "count": 1,
+          "list_detected": false,
+          "next_cursor": null,
+          "error": null,
+          "work_id": "7415116323677556002"
+        },
+        "comments": {
+          "ok": true,
+          "status": 200,
+          "ms": 518,
+          "count": 48,
+          "list_detected": true,
+          "next_cursor": null,
+          "error": null,
+          "work_id": "7415116323677556002",
+          "reply_like_in_first_page": 0
+        }
+      }
+    },
+    {
+      "sec_uid": "MS4wLjABAAAASP_nYVWueG9BDChgs3YPvyVBl7kUsOXl3YknvSDiP8ZTGQPYWZYYJjwEu36sZi8o",
+      "capabilities": {
+        "profile": {
+          "ok": true,
+          "status": 200,
+          "ms": 45,
+          "count": 1,
+          "list_detected": false,
+          "next_cursor": null,
+          "error": null,
+          "field_hints": [
+            "nickname",
+            "follower",
+            "sec_uid",
+            "unique_id",
+            "signature"
+          ]
+        },
+        "works": {
+          "ok": true,
+          "status": 200,
+          "ms": 946,
+          "count": 20,
+          "list_detected": true,
+          "next_cursor": null,
+          "error": null,
+          "first_work_id": "7723527942646680874"
+        },
+        "work_detail": {
+          "ok": true,
+          "status": 200,
+          "ms": 295,
+          "count": 1,
+          "list_detected": false,
+          "next_cursor": null,
+          "error": null,
+          "work_id": "7723527942646680874"
+        },
+        "comments": {
+          "ok": true,
+          "status": 200,
+          "ms": 455,
+          "count": 49,
+          "list_detected": true,
+          "next_cursor": null,
+          "error": null,
+          "work_id": "7723527942646680874",
+          "reply_like_in_first_page": 0
+        }
+      }
+    }
+  ],
+  "summary": {
+    "profile": {
+      "ok": 3,
+      "fail": 0
+    },
+    "works": {
+      "ok": 3,
+      "fail": 0
+    },
+    "work_detail": {
+      "ok": 3,
+      "fail": 0
+    },
+    "comments": {
+      "ok": 3,
+      "fail": 0
+    },
+    "hot_board": {
+      "ok": 1,
+      "fail": 0
+    }
+  },
+  "hot_board": {
+    "ok": true,
+    "status": 200,
+    "ms": 26,
+    "count": 51,
+    "list_detected": true,
+    "next_cursor": null,
+    "error": null
+  }
+}

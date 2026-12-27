@@ -33,6 +33,7 @@
 |---|---|
 | [PRD v0.2](docs/PRD-v0.2-灵感罗盘-同赛道创作情报工作台.md) | 范围冻结版：定位、P0 模块、指标口径、采集方案、待办 |
 | [W1 技术方案](docs/W1-技术方案-采集源验证与数据模型.md) | 采集器部署与探测、25 表数据模型、验收阈值 |
+| [采集器部署与登录态](docs/collector-setup.md) | 自托管采集器 v5：部署、管理员/API Key、Cookie 导入、UA 漂移与限流注意 |
 | [SDD 工作流说明](docs/SDD-工作流说明.md) | OpenSpec 驱动的分层开发规则与固定动作 |
 | [Proposal](openspec/changes/tracklens-product/proposal.md) | 大任务的 Why / What / 9 个能力 / 范围外 |
 | [Design](openspec/changes/tracklens-product/design.md) | 架构、目录、端口、迁移、Adapter、AI 流水线、测试策略 |
@@ -67,7 +68,7 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 | API | http://127.0.0.1:8100 | 健康检查 `/api/health`（FastAPI 文档 `/docs`） |
 | PostgreSQL 16 + pgvector | 127.0.0.1:5433 | 用户/库 `tracklens`，本地默认密码见 `.env.example` |
 | Redis | 127.0.0.1:6380 | 任务队列与缓存（T1 起使用） |
-| 采集器（外部） | `host.docker.internal:8000` | 不在本 compose 内；按 W1 方案部署登录态采集器 |
+| 采集器（外部） | `host.docker.internal:8000` | 不在本 compose 内；按 [采集器部署说明](docs/collector-setup.md) 部署并导入登录态，产品侧在 `.env` 填 `COLLECTOR_API_KEY` |
 
 > 注意：W1 基础栈（`w1/compose`）与产品栈端口相同，不要同时启动；使用产品栈前先停 W1 栈（`cd w1/compose && docker compose down`）。业务功能尚未上线，进度以任务清单为准。
 >

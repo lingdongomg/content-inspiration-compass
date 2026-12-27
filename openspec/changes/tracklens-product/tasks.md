@@ -46,11 +46,12 @@
 
 ### 1.1 T1-F1 采集器部署与能力实测（A/B 选型）
 
-- [ ] 1.1.1 [调研] 核对候选 A（Douyin_TikTok_Download_API v5：端口 8000、异步 202、控制台建 Key、登录态导入）与候选 B（TikTokDownloader：Web API 5555、评论/回复/热榜）的最新 README 与部署要求
-- [ ] 1.1.2 [选项] A 主 B 备 / B 主 A 备 / 按能力路由（作品链路用 A、评论用 B）/ 两者均不达标时启用插件+导入降级
-- [ ] 1.1.3 [分析] 部署一个采集器实例并填好 `collector_endpoints.json`（由 `w1/collector_endpoints.example.json` 复制），用 `w1/scripts/probe_collector.py` 对 3 个真实抖音账号跑完五项能力，写 `docs/research/T1-F1.md`：实测数据、阈值对照、主备与路由结论
-- [ ] 1.1.4 [实现] 按结论落地采集器运行方式（Docker 命令/环境变量/登录态导入流程写入 README 与 `.env.example`），将定稿的端点映射存为 `app/collectors/endpoints.json` 模板并适配为产品配置
-- [ ] 1.1.5 [验证] 3 个账号 profile/works/work_detail/comments/hot_board 全部达到 PRD 阈值（≥18 作品、≥20 评论含回复、耗时中位 <3s、无验证码中断）；报告存档 `docs/research/assets/`
+- [x] 1.1.1 [调研] 核对候选 A（Douyin_TikTok_Download_API v5：端口 8000、异步 202、控制台建 Key、登录态导入）与候选 B（TikTokDownloader：Web API 5555、评论/回复/热榜）的最新 README 与部署要求
+- [x] 1.1.2 [选项] A 主 B 备 / B 主 A 备 / 按能力路由（作品链路用 A、评论用 B）/ 两者均不达标时启用插件+导入降级
+- [x] 1.1.3 [分析] 部署一个采集器实例并填好 `collector_endpoints.json`（由 `w1/collector_endpoints.example.json` 复制），用 `w1/scripts/probe_collector.py` 对 3 个真实抖音账号跑完五项能力，写 `docs/research/T1-F1.md`：实测数据、阈值对照、主备与路由结论
+- [x] 1.1.4 [实现] 按结论落地采集器运行方式（Docker 命令/环境变量/登录态导入流程写入 README 与 `.env.example`），将定稿的端点映射存为 `app/collectors/endpoints.json` 模板并适配为产品配置
+- [ ] 1.1.5 [验证] 3 个账号 profile/works/work_detail/comments/hot_board 全部达到 PRD 阈值（≥18 作品、≥20 评论含回复、耗时中位 <3s、无验证码中断）；报告存档 `docs/research/assets/` → 实测：3 账号 × 4 能力共 12 次调用全部 200 + 热榜 200（报告见 `docs/research/assets/T1-F1-probe-report.json`）；**二级回复端点 2 次 502 `UPSTREAM_RISK_CONTROL` 未通过**，见 `docs/research/T1-F1.md` §3
+- [ ] 1.1.6 [跟进] 二级回复采集专项：部署候选 B（TikTokDownloader）验证 comment replies，或在候选 A 换专用身份/时段重测；仍不可用则 T6 降级为「主评论 + 缺口标注」并在 T6-F1 前更新方案
 
 ### 1.2 T1-F2 CollectorAdapter 抽象与后端实现
 
