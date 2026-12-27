@@ -88,7 +88,9 @@ def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> lis
         """
         SELECT w.id::text
         FROM works w
-        WHERE w.first_seen_at <= %s
+        JOIN accounts a ON a.id = w.account_id
+        WHERE a.status = 'active' AND a.role <> 'dropped' AND a.build_status = 'ready'
+          AND w.first_seen_at <= %s
           AND w.first_seen_at >= %s - interval '7 days'
           AND (
                 (w.first_seen_at >= %s - interval '72 hours'

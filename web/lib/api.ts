@@ -189,3 +189,34 @@ export function rebuildAccount(
     { method: "POST" },
   );
 }
+
+export type AccountRole = "me" | "benchmark" | "cross" | "observe" | "dropped";
+
+export interface MeBinding {
+  me_account_id: string | null;
+  hint: string | null;
+}
+
+export function getMeBinding(): Promise<MeBinding> {
+  return apiFetch<MeBinding>("/api/accounts/me-binding", {}, { timeoutMs: 5_000 });
+}
+
+export interface AccountUpdatePatch {
+  role?: AccountRole;
+  status?: "active" | "paused";
+  note?: string | null;
+}
+
+export interface UpdateAccountResult {
+  account: AccountSummary;
+  previous_me_account_id: string | null;
+  me_account_id: string | null;
+  hint: string | null;
+}
+
+export function updateAccount(accountId: string, patch: AccountUpdatePatch): Promise<UpdateAccountResult> {
+  return apiFetch<UpdateAccountResult>(`/api/accounts/${encodeURIComponent(accountId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}

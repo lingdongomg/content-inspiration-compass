@@ -9,8 +9,13 @@ import {
   ApiError,
   addAccount,
   getAccountDetail,
+  getMeBinding,
   rebuildAccount,
+  updateAccount,
   type AccountDetail,
+  type AccountRole,
+  type AccountUpdatePatch,
+  type MeBinding,
 } from "@/lib/api";
 
 const STORAGE_KEY = "tracklens.accounts.onboarding.v1";
@@ -22,6 +27,7 @@ interface ItemState {
   detail?: AccountDetail;
   error?: string;
   rebuilding?: boolean;
+  updating?: boolean;
 }
 
 const BUILD_META: Record<string, { label: string; className: string }> = {
@@ -29,6 +35,14 @@ const BUILD_META: Record<string, { label: string; className: string }> = {
   ready: { label: "已建档", className: "bg-emerald-50 text-emerald-700 ring-emerald-600/20" },
   failed: { label: "建档失败", className: "bg-rose-50 text-rose-700 ring-rose-600/20" },
 };
+
+const ROLE_OPTIONS: { value: AccountRole; label: string }[] = [
+  { value: "me", label: "我的账号" },
+  { value: "benchmark", label: "对标" },
+  { value: "cross", label: "跨界参考" },
+  { value: "observe", label: "观察" },
+  { value: "dropped", label: "已弃用" },
+];
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -86,16 +100,71 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+function NoteEditor({
+  note,
+  disabled,
+  onSave,
+}: {
+  note: string | null;
+  disabled?: boolean;
+  onSave: (value: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(note ?? "");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setValue(note ?? "");
+  }, [note]);
+
+  const dirty = (note ?? "") !== value.trim();
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSave(value);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+      <span className="meta-label sm:w-12">备注</span>
+      <input
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        disabled={disabled || saving}
+        maxLength={500}
+        placeholder="例如：头部但商单多，参考选题不参考口播"
+        aria-label="账号备注"
+        className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand-ring disabled:opacity-60"
+      />
+      <button
+        type="button"
+        className="btn-ghost px-3 py-1.5 text-xs"
+        onClick={() => void save()}
+        disabled={disabled || saving || !dirty}
+      >
+        {saving ? "保存中…" : "保存备注"}
+      </button>
+    </div>
+  );
+}
+
 function AccountCard({
   id,
   state,
+  updating = false,
   onRebuild,
   onRefresh,
+  onUpdate,
 }: {
   id: string;
   state: ItemState;
+  updating?: boolean;
   onRebuild: () => void;
   onRefresh: () => void;
+  onUpdate: (patch: AccountUpdatePatch) => Promise<void>;
 }) {
   const detail = state.detail;
 
@@ -172,6 +241,72 @@ function AccountCard({
           ) : null}
         </div>
       </div>
+
+      {state.error ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] leading-6 text-rose-700"
+        >
+          {state.error}
+        </div>
+      ) : null}
+
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+        <label className="flex items-center gap-1.5 text-xs text-ink-2">
+          角色
+          <select
+            value={detail.role}
+            disabled={updating}
+            onChange={(event) => {
+              void onUpdate({ role: event.target.value as AccountRole });
+            }}
+            aria-label="账号角色"
+            className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand-ring disabled:opacity-60"
+          >
+            {ROLE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {detail.role !== "dropped" && detail.status === "active" ? (
+          <button
+            type="button"
+            className="btn-ghost px-3 py-1.5 text-xs"
+            disabled={updating}
+            onClick={() => void onUpdate({ status: "paused" })}
+          >
+            暂停采集
+          </button>
+        ) : null}
+        {detail.role !== "dropped" && detail.status === "paused" ? (
+          <button
+            type="button"
+            className="btn-primary px-3 py-1.5 text-xs"
+            disabled={updating}
+            onClick={() => void onUpdate({ status: "active" })}
+          >
+            恢复采集
+          </button>
+        ) : null}
+        {detail.role === "dropped" ? (
+          <span className="text-xs text-ink-3">已弃用：不再生成新的定时任务，历史数据仍保留可查。</span>
+        ) : null}
+        {detail.status === "login_required" || detail.status === "error" ? (
+          <span className="text-xs text-ink-3">
+            登录态异常：请在采集器控制台重新登录后恢复采集（T1-F4）。
+          </span>
+        ) : null}
+        {updating ? <span className="text-xs text-ink-3">保存中…</span> : null}
+      </div>
+
+      <NoteEditor
+        note={detail.note}
+        disabled={updating}
+        onSave={(value) => onUpdate({ note: value.trim() ? value : null })}
+      />
 
       {detail.build_status === "pending" ? (
         <p className="mt-3 text-[13px] leading-6 text-ink-2">
@@ -259,6 +394,8 @@ export function AccountOnboarding() {
   const [items, setItems] = useState<Record<string, ItemState>>({});
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [meBinding, setMeBinding] = useState<MeBinding | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const refreshOne = useCallback(async (id: string) => {
     try {
@@ -290,6 +427,16 @@ export function AccountOnboarding() {
       void refreshOne(id);
     }
   }, [refreshOne]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setMeBinding(await getMeBinding());
+      } catch {
+        // 仅用于提示，失败不阻断页面
+      }
+    })();
+  }, []);
 
   const pendingKey = order
     .filter((id) => {
@@ -360,6 +507,34 @@ export function AccountOnboarding() {
     }
   };
 
+  const updateOne = useCallback(
+    async (id: string, patch: AccountUpdatePatch) => {
+      setItems((prev) => ({ ...prev, [id]: { ...prev[id], updating: true, error: undefined } }));
+      try {
+        const result = await updateAccount(id, patch);
+        setMeBinding({ me_account_id: result.me_account_id, hint: result.hint });
+        if (result.previous_me_account_id) {
+          setNotice(
+            `已将原「我的账号」自动改为对标（${result.previous_me_account_id.slice(0, 8)}…）。`,
+          );
+        } else if (patch.role === "me") {
+          setNotice("已设为「我的账号」。");
+        } else {
+          setNotice(null);
+        }
+        await refreshOne(id);
+      } catch (error) {
+        setItems((prev) => ({
+          ...prev,
+          [id]: { ...prev[id], updating: false, error: errorMessage(error) },
+        }));
+        return;
+      }
+      setItems((prev) => ({ ...prev, [id]: { ...prev[id], updating: false } }));
+    },
+    [refreshOne],
+  );
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
       <section className="panel p-6">
@@ -401,8 +576,26 @@ export function AccountOnboarding() {
             {submitError}
           </div>
         ) : null}
+        {meBinding?.hint ? (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] leading-6 text-amber-800">
+            {meBinding.hint}
+          </div>
+        ) : meBinding?.me_account_id ? (
+          <p className="mt-3 text-xs text-ink-3">
+            当前「我的账号」：
+            <span className="font-mono">{meBinding.me_account_id.slice(0, 8)}…</span>
+          </p>
+        ) : null}
+        {notice ? (
+          <div
+            role="status"
+            className="mt-2 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-[13px] leading-6 text-brand-strong"
+          >
+            {notice}
+          </div>
+        ) : null}
         <p className="mt-2 text-xs text-ink-3">
-          提示：短链或分享口令会尝试由采集器解析；解析失败时请打开链接后粘贴最终主页链接（含 /user/）。
+          提示：短链或分享口令会尝试由采集器解析；解析失败时请打开链接后粘贴最终主页链接（含 /user/）。角色改为「已弃用」后不再生成新的定时任务，历史数据保留；「我的账号」同时只保留一个。
         </p>
       </section>
 
@@ -420,8 +613,10 @@ export function AccountOnboarding() {
               key={id}
               id={id}
               state={items[id] ?? {}}
+              updating={Boolean(items[id]?.updating)}
               onRebuild={() => void rebuild(id)}
               onRefresh={() => void refreshOne(id)}
+              onUpdate={(patch) => updateOne(id, patch)}
             />
           ))}
         </section>

@@ -107,11 +107,11 @@
 
 ### 2.2 T2-F2 角色、状态与备注
 
-- [ ] 2.2.1 [调研] 角色（me/benchmark/cross/observe/dropped）与账号状态（active/paused/login_required/error）的业务含义与迁移场景
-- [ ] 2.2.2 [选项] 角色单选且独立表 vs 枚举字段；停采逻辑放在任务生成层 vs 任务执行层
-- [ ] 2.2.3 [分析] 写 `docs/research/T2-F2.md`：角色与状态迁移表、对定时任务生成的影响、备注字段与展示位置
-- [ ] 2.2.4 [实现] 角色/状态/备注更新 API 与校验；任务生成层过滤 dropped/paused/login_required；前端角色与状态下拉、备注编辑
-- [ ] 2.2.5 [验证] 改为 dropped 后不再产生新定时任务且历史可查；pause/resume 生效；至少一个 me 账号约束校验（无 me 时提示）
+- [x] 2.2.1 [调研] 角色（me/benchmark/cross/observe/dropped）与账号状态（active/paused/login_required/error）的业务含义与迁移场景
+- [x] 2.2.2 [选项] 角色单选且独立表 vs 枚举字段；停采逻辑放在任务生成层 vs 任务执行层
+- [x] 2.2.3 [分析] 写 `docs/research/T2-F2.md`：角色与状态迁移表、对定时任务生成的影响、备注字段与展示位置
+- [x] 2.2.4 [实现] 角色/状态/备注更新 API 与校验；任务生成层过滤 dropped/paused/login_required；前端角色与状态下拉、备注编辑
+- [x] 2.2.5 [验证] 改为 dropped 后不再产生新定时任务且历史可查；pause/resume 生效；至少一个 me 账号约束校验（无 me 时提示）
 
 ### 2.3 T2-F3 标签体系（系统自动 + 自定义）
 

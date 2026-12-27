@@ -26,6 +26,12 @@ class AccountCreateRequest(BaseModel):
     track_id: uuid.UUID | None = None
     note: str | None = Field(default=None, max_length=500)
 
+
+class AccountUpdateRequest(BaseModel):
+    role: Literal["me", "benchmark", "cross", "observe", "dropped"] | None = None
+    status: Literal["active", "paused"] | None = None
+    note: str | None = Field(default=None, max_length=500)
+
 _HINTS: dict[str, str | None] = {
     "active": None,
     "login_required": (
@@ -117,6 +123,13 @@ def create_account(payload: AccountCreateRequest, request: Request, response: Re
     return result
 
 
+@router.get("/me-binding")
+def get_me_binding(request: Request) -> dict:
+    """当前「我的账号」（role=me）绑定情况；未设置时返回提示文案。必须定义在 /{account_id} 之前。"""
+    with _connect(request) as conn:
+        return accounts_service.me_binding(conn)
+
+
 @router.get("/{account_id}")
 def account_detail(account_id: str, request: Request) -> dict:
     """账号详情：基础资料、建档状态与最近作品（≤10 条）。"""
@@ -139,3 +152,33 @@ def rebuild(account_id: str, request: Request) -> dict:
             raise not_found("account", account_id) from None
         except accounts_service.AccountDroppedError:
             raise conflict("已弃用的账号不可重新建档", details={"account_id": normalized}) from None
+
+
+@router.patch("/{account_id}")
+def patch_account(account_id: str, payload: AccountUpdateRequest, request: Request) -> dict:
+    """部分更新账号角色 / 采集状态 / 备注；返回更新后的账号、原 me 账号与 me 绑定提示。"""
+    normalized = _parse_account_id(account_id)
+    fields = payload.model_fields_set
+    kwargs: dict[str, object] = {}
+    if "role" in fields:
+        if payload.role is None:
+            raise bad_request("role 不能为空", details={"field": "role"})
+        kwargs["role"] = payload.role
+    if "status" in fields:
+        if payload.status is None:
+            raise bad_request("status 不能为空", details={"field": "status"})
+        kwargs["status"] = payload.status
+    if "note" in fields:
+        kwargs["note"] = payload.note
+    if not kwargs:
+        raise bad_request("至少提供一个要更新的字段：role / status / note")
+
+    with _connect(request) as conn:
+        try:
+            return accounts_service.update_account(conn, normalized, **kwargs)
+        except accounts_service.AccountNotFoundError:
+            raise not_found("account", account_id) from None
+        except accounts_service.AccountStateError as exc:
+            raise conflict(str(exc), details={"account_id": normalized}) from None
+        except ValueError as exc:
+            raise bad_request(str(exc)) from None
