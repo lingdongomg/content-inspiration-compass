@@ -487,6 +487,15 @@ def run_account_sync(
             )
             for work in works:
                 upsert_work_brief(conn, account_id, work, now=current)
+        try:
+            from app.tags.service import recompute_account_tags
+
+            recompute_account_tags(conn, account_id, now=current)
+        except Exception:  # noqa: BLE001 - 标签计算失败不应让建档回滚/失败
+            logger.exception(
+                "account.system_tags_failed",
+                extra={"event": "account_tags_failed", "account_id": account_id},
+            )
         return HandlerResult(
             items_count=1 + len(works),
             adapter=adapter_name,

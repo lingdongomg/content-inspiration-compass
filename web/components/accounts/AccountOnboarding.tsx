@@ -5,6 +5,8 @@ import clsx from "clsx";
 import { LoadingBlock } from "@/components/ui/AsyncStates";
 import { AccountStatusNotice } from "@/components/ui/AccountStatusNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { AccountTagsPanel } from "@/components/accounts/AccountTagsPanel";
+import { TagLibraryPanel } from "@/components/accounts/TagLibraryPanel";
 import {
   ApiError,
   addAccount,
@@ -155,6 +157,7 @@ function AccountCard({
   id,
   state,
   updating = false,
+  tagsVersion = 0,
   onRebuild,
   onRefresh,
   onUpdate,
@@ -162,6 +165,7 @@ function AccountCard({
   id: string;
   state: ItemState;
   updating?: boolean;
+  tagsVersion?: number;
   onRebuild: () => void;
   onRefresh: () => void;
   onUpdate: (patch: AccountUpdatePatch) => Promise<void>;
@@ -308,6 +312,8 @@ function AccountCard({
         onSave={(value) => onUpdate({ note: value.trim() ? value : null })}
       />
 
+      <AccountTagsPanel accountId={detail.id} refreshKey={tagsVersion} />
+
       {detail.build_status === "pending" ? (
         <p className="mt-3 text-[13px] leading-6 text-ink-2">
           正在后台拉取账号资料与最近作品（自动刷新，通常数秒完成）…
@@ -396,6 +402,8 @@ export function AccountOnboarding() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [meBinding, setMeBinding] = useState<MeBinding | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [tagsVersion, setTagsVersion] = useState(0);
+  const handleTagLibraryChanged = useCallback(() => setTagsVersion((value) => value + 1), []);
 
   const refreshOne = useCallback(async (id: string) => {
     try {
@@ -614,6 +622,7 @@ export function AccountOnboarding() {
               id={id}
               state={items[id] ?? {}}
               updating={Boolean(items[id]?.updating)}
+              tagsVersion={tagsVersion}
               onRebuild={() => void rebuild(id)}
               onRefresh={() => void refreshOne(id)}
               onUpdate={(patch) => updateOne(id, patch)}
@@ -621,6 +630,8 @@ export function AccountOnboarding() {
           ))}
         </section>
       )}
+
+      <TagLibraryPanel onChanged={handleTagLibraryChanged} />
     </div>
   );
 }

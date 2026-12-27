@@ -220,3 +220,166 @@ export function updateAccount(accountId: string, patch: AccountUpdatePatch): Pro
     body: JSON.stringify(patch),
   });
 }
+
+// --------------------------------------------------------------------------- 标签体系（T2-F3）
+
+export type TagKind = "system" | "custom";
+
+export interface TagItem {
+  id: string;
+  name: string;
+  kind: TagKind;
+  category: string | null;
+  color: string | null;
+  description: string | null;
+  sort: number;
+  account_count: number;
+  pending_count: number;
+}
+
+export interface TagListResult {
+  items: TagItem[];
+  total: number;
+}
+
+export function listTags(): Promise<TagListResult> {
+  return apiFetch<TagListResult>("/api/tags", {}, { timeoutMs: 8_000 });
+}
+
+export interface TagCreateInput {
+  name: string;
+  category?: string | null;
+  color?: string | null;
+  description?: string | null;
+}
+
+export function createTag(input: TagCreateInput): Promise<Omit<TagItem, "account_count" | "pending_count">> {
+  return apiFetch("/api/tags", { method: "POST", body: JSON.stringify(input) });
+}
+
+export interface TagUpdateInput {
+  name?: string | null;
+  category?: string | null;
+  color?: string | null;
+  description?: string | null;
+}
+
+export function updateTag(
+  tagId: string,
+  patch: TagUpdateInput,
+): Promise<Omit<TagItem, "account_count" | "pending_count">> {
+  return apiFetch(`/api/tags/${encodeURIComponent(tagId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteTag(tagId: string): Promise<{ deleted: boolean; affected_accounts: number }> {
+  return apiFetch(`/api/tags/${encodeURIComponent(tagId)}`, { method: "DELETE" });
+}
+
+export function mergeTag(
+  sourceTagId: string,
+  targetTagId: string,
+): Promise<{ merged_into: string; moved_accounts: number; source_deleted: boolean }> {
+  return apiFetch(`/api/tags/${encodeURIComponent(sourceTagId)}/merge`, {
+    method: "POST",
+    body: JSON.stringify({ target_tag_id: targetTagId }),
+  });
+}
+
+export interface AccountTag {
+  id: string;
+  name: string;
+  kind: TagKind;
+  category: string | null;
+  color: string | null;
+  source: "auto" | "manual";
+  confirmed: boolean;
+  confidence: number | null;
+}
+
+export interface AccountTagsResult {
+  account_id: string;
+  items: AccountTag[];
+  total: number;
+}
+
+export function getAccountTags(accountId: string): Promise<AccountTagsResult> {
+  return apiFetch<AccountTagsResult>(`/api/accounts/${encodeURIComponent(accountId)}/tags`, {}, { timeoutMs: 8_000 });
+}
+
+export function attachAccountTag(
+  accountId: string,
+  tagId: string,
+): Promise<{ account_id: string; tag_id: string; name: string }> {
+  return apiFetch(`/api/accounts/${encodeURIComponent(accountId)}/tags`, {
+    method: "POST",
+    body: JSON.stringify({ tag_id: tagId }),
+  });
+}
+
+export function detachAccountTag(
+  accountId: string,
+  tagId: string,
+): Promise<{ deleted: boolean; was_attached: boolean }> {
+  return apiFetch(
+    `/api/accounts/${encodeURIComponent(accountId)}/tags/${encodeURIComponent(tagId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export interface RecomputeTagsResult {
+  account_id: string;
+  tags: string[];
+  posts_30d: number;
+  weekly_posts: number;
+  burst_rate: number | null;
+  burst_sample: number;
+}
+
+export function recomputeAccountTags(accountId: string): Promise<RecomputeTagsResult> {
+  return apiFetch<RecomputeTagsResult>(`/api/accounts/${encodeURIComponent(accountId)}/tags/recompute`, {
+    method: "POST",
+  });
+}
+
+export interface ClassifyFormResult {
+  account_id: string;
+  suggested_form: string;
+  confidence: number;
+  low_confidence: boolean;
+  reason: string;
+  tag_id: string;
+  needs_confirmation: boolean;
+}
+
+export function classifyAccountForm(accountId: string): Promise<ClassifyFormResult> {
+  return apiFetch<ClassifyFormResult>(
+    `/api/accounts/${encodeURIComponent(accountId)}/tags/classify-form`,
+    { method: "POST" },
+    { timeoutMs: 70_000 },
+  );
+}
+
+export function confirmAccountTag(
+  accountId: string,
+  tagId: string,
+): Promise<{ account_id: string; tag_id: string; confirmed: boolean }> {
+  return apiFetch(
+    `/api/accounts/${encodeURIComponent(accountId)}/tags/${encodeURIComponent(tagId)}/confirm`,
+    { method: "POST" },
+  );
+}
+
+export function setAccountForm(
+  accountId: string,
+  form: string,
+): Promise<{ account_id: string; form: string; tag_id: string }> {
+  return apiFetch(`/api/accounts/${encodeURIComponent(accountId)}/form`, {
+    method: "PUT",
+    body: JSON.stringify({ form }),
+  });
+}
+
+export const CONTENT_FORMS = ["口播", "剧情", "图文", "测评", "教程", "vlog", "切片", "混剪"] as const;

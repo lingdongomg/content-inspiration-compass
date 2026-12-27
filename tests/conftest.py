@@ -75,4 +75,6 @@ def conn(test_dsn):
 
     with db.connect(test_dsn, connect_timeout=3) as connection:
         connection.execute(TRUNCATE_SQL)
+        # tags 表不被 TRUNCATE ... CASCADE 清理（system 种子需保留），只清自定义标签
+        connection.execute("DELETE FROM tags WHERE kind = 'custom'")
         yield connection
