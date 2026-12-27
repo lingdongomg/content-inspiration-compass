@@ -1,10 +1,11 @@
 """APScheduler 定时入队（T1-F3）：只负责入队，不执行业务。
 
-四个 tick：
-- tick_hot_snapshot   每 30 分钟（minute=*/30）→ hot_snapshot（priority 3）
-- tick_account_sync   每天 02:05 与 14:05（Asia/Shanghai）→ 对 active 且非 dropped 账号入队 account_sync（priority 5）
-- tick_work_discover  每 6 小时（00:15/06:15/12:15/18:15）→ 同上账号范围入队 work_discover（priority 6）
-- tick_work_snapshot  每 15 分钟 → 扫描近 7 天到期作品入队 work_snapshot（priority 7，单次 ≤500）
+五个 tick：
+- tick_hot_snapshot     每 30 分钟（minute=*/30）→ hot_snapshot（priority 3）
+- tick_account_sync     每天 02:05 与 14:05（Asia/Shanghai）→ 对 active 且非 dropped 账号入队 account_sync（priority 5）
+- tick_work_discover    每 6 小时（00:15/06:15/12:15/18:15）→ 同上账号范围入队 work_discover（priority 6）
+- tick_work_snapshot    每 15 分钟 → 扫描近 7 天到期作品入队 work_snapshot（priority 7，单次 ≤500）
+- tick_group_recompute  每 6 小时（00:25/06:25/12:25/18:25）→ 入队 group_recompute（priority 8，全量智能分组重算）
 
 只有 HandlerRegistry 中存在对应 job_type 的 handler 时才注册对应 tick（避免入队无人能执行的任务）。
 """
@@ -121,6 +122,19 @@ def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> lis
     return enqueued
 
 
+def enqueue_group_recompute_tick(conn: Any, *, now: datetime | None = None) -> str | None:
+    """入队一条全量智能分组重算任务（活跃期间同 dedupe_key 不重复）。"""
+    return queue.enqueue(
+        conn,
+        job_type=queue.JOB_GROUP_RECOMPUTE,
+        target_type="all",
+        target_id="*",
+        dedupe_key="group_recompute:all",
+        priority=8,
+        now=now,
+    )
+
+
 def _run_hot_snapshot_tick(database_url: str) -> None:
     with db.connect(database_url, connect_timeout=5) as conn:
         job_id = enqueue_hot_snapshot_tick(conn)
@@ -158,11 +172,22 @@ def _run_work_snapshot_tick(database_url: str) -> None:
     )
 
 
+def _run_group_recompute_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        job_id = enqueue_group_recompute_tick(conn)
+    if job_id:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_group_recompute", "enqueued": 1},
+        )
+
+
 _TICK_SPECS = (
     ("hot_snapshot", "tick_hot_snapshot", _run_hot_snapshot_tick, {"minute": "*/30"}),
     ("account_sync", "tick_account_sync", _run_account_sync_tick, {"hour": "2,14", "minute": "5"}),
     ("work_discover", "tick_work_discover", _run_work_discover_tick, {"hour": "*/6", "minute": "15"}),
     ("work_snapshot", "tick_work_snapshot", _run_work_snapshot_tick, {"minute": "*/15"}),
+    ("group_recompute", "tick_group_recompute", _run_group_recompute_tick, {"hour": "*/6", "minute": "25"}),
 )
 
 

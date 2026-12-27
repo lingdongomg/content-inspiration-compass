@@ -11,6 +11,7 @@ from app.jobs.handlers import (
 from app.jobs.queue import (
     JOB_ACCOUNT_SYNC,
     JOB_COMMENT_SYNC,
+    JOB_GROUP_RECOMPUTE,
     JOB_HOT_SNAPSHOT,
     JOB_MY_ACCOUNT_SYNC,
     JOB_TARGET_TYPES,
@@ -41,6 +42,7 @@ __all__ = [
     "register_default_handlers",
     "JOB_ACCOUNT_SYNC",
     "JOB_COMMENT_SYNC",
+    "JOB_GROUP_RECOMPUTE",
     "JOB_HOT_SNAPSHOT",
     "JOB_MY_ACCOUNT_SYNC",
     "JOB_TARGET_TYPES",

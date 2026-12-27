@@ -18,8 +18,9 @@ JOB_WORK_SNAPSHOT = "work_snapshot"
 JOB_COMMENT_SYNC = "comment_sync"
 JOB_HOT_SNAPSHOT = "hot_snapshot"
 JOB_MY_ACCOUNT_SYNC = "my_account_sync"
+JOB_GROUP_RECOMPUTE = "group_recompute"
 
-#: job_type -> 允许的 target_type（与 001_baseline.sql 的 CHECK 约束一致）
+#: job_type -> 允许的 target_type（与 001_baseline.sql + 005_groups_recompute_job.sql 的 CHECK 约束一致）
 JOB_TARGET_TYPES: dict[str, str] = {
     JOB_ACCOUNT_SYNC: "account",
     JOB_WORK_DISCOVER: "account",
@@ -28,6 +29,7 @@ JOB_TARGET_TYPES: dict[str, str] = {
     JOB_COMMENT_SYNC: "work",
     JOB_HOT_SNAPSHOT: "hot_board",
     JOB_MY_ACCOUNT_SYNC: "account",
+    JOB_GROUP_RECOMPUTE: "all",
 }
 JOB_TYPES = frozenset(JOB_TARGET_TYPES)
 

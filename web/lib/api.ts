@@ -383,3 +383,147 @@ export function setAccountForm(
 }
 
 export const CONTENT_FORMS = ["口播", "剧情", "图文", "测评", "教程", "vlog", "切片", "混剪"] as const;
+
+// --------------------------------------------------------------------------- 分组（T2-F4）
+
+export type GroupKind = "static" | "smart";
+
+export interface GroupRuleCondition {
+  field: string;
+  op: string;
+  value: number | string | string[];
+}
+
+export interface GroupRule {
+  version?: number;
+  match?: "all" | "any";
+  conditions: GroupRuleCondition[];
+}
+
+export interface GroupSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  kind: GroupKind;
+  rule_json: GroupRule | null;
+  color: string | null;
+  sort: number;
+  last_recomputed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  member_count: number;
+  manual_count: number;
+  rule_count: number;
+}
+
+export interface GroupMember {
+  account_id: string;
+  sec_uid: string;
+  nickname: string | null;
+  avatar_url: string | null;
+  douyin_id: string | null;
+  followers: number | null;
+  role: string;
+  status: string;
+  build_status: string;
+  note: string | null;
+  added_by: "manual" | "rule";
+  created_at: string;
+}
+
+export interface GroupStats {
+  member_count: number;
+  manual_count: number;
+  rule_count: number;
+  role_counts: Record<string, number>;
+  avg_followers: number | null;
+  total_followers: number;
+}
+
+export interface RecomputeGroupResult {
+  group_id: string;
+  matched: number;
+  added: number;
+  removed: number;
+  manual_kept: number;
+  member_count: number;
+  recomputed_at: string;
+}
+
+export interface GroupDetail extends GroupSummary {
+  members: GroupMember[];
+  stats: GroupStats;
+  recomputed?: RecomputeGroupResult;
+}
+
+export interface GroupCreateInput {
+  name: string;
+  kind: GroupKind;
+  description?: string | null;
+  color?: string | null;
+  rule?: GroupRule | null;
+}
+
+export interface GroupUpdateInput {
+  name?: string | null;
+  description?: string | null;
+  color?: string | null;
+  rule?: GroupRule | null;
+}
+
+export interface AddGroupMemberResult {
+  group_id: string;
+  group_kind: GroupKind;
+  account_id: string;
+  added_by: "manual";
+  changed: boolean;
+  pinned: boolean;
+}
+
+export function listGroups(): Promise<{ items: GroupSummary[]; total: number }> {
+  return apiFetch("/api/groups", {}, { timeoutMs: 8_000 });
+}
+
+export function createGroup(input: GroupCreateInput): Promise<GroupSummary> {
+  return apiFetch("/api/groups", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function getGroup(groupId: string): Promise<GroupDetail> {
+  return apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {}, { timeoutMs: 8_000 });
+}
+
+export function updateGroup(groupId: string, patch: GroupUpdateInput): Promise<GroupDetail> {
+  return apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteGroup(groupId: string): Promise<{ deleted: boolean; removed_members: number }> {
+  return apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { method: "DELETE" });
+}
+
+export function recomputeGroup(groupId: string): Promise<RecomputeGroupResult> {
+  return apiFetch(`/api/groups/${encodeURIComponent(groupId)}/recompute`, { method: "POST" });
+}
+
+export function recomputeAllGroups(): Promise<{ groups: number; results: RecomputeGroupResult[] }> {
+  return apiFetch("/api/groups/recompute", { method: "POST" });
+}
+
+export function addGroupMember(groupId: string, accountId: string): Promise<AddGroupMemberResult> {
+  return apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members`, {
+    method: "POST",
+    body: JSON.stringify({ account_id: accountId }),
+  });
+}
+
+export function removeGroupMember(
+  groupId: string,
+  accountId: string,
+): Promise<{ group_id: string; account_id: string; removed: boolean }> {
+  return apiFetch(
+    `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}

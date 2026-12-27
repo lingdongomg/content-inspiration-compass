@@ -6,6 +6,7 @@ import { LoadingBlock } from "@/components/ui/AsyncStates";
 import { AccountStatusNotice } from "@/components/ui/AccountStatusNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AccountTagsPanel } from "@/components/accounts/AccountTagsPanel";
+import { GroupsPanel } from "@/components/accounts/GroupsPanel";
 import { TagLibraryPanel } from "@/components/accounts/TagLibraryPanel";
 import {
   ApiError,
@@ -632,6 +633,8 @@ export function AccountOnboarding() {
       )}
 
       <TagLibraryPanel onChanged={handleTagLibraryChanged} />
+
+      <GroupsPanel />
     </div>
   );
 }
