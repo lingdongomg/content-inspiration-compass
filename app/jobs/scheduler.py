@@ -1,11 +1,12 @@
 """APScheduler 定时入队（T1-F3）：只负责入队，不执行业务。
 
-五个 tick：
-- tick_hot_snapshot     每 30 分钟（minute=*/30）→ hot_snapshot（priority 3）
-- tick_account_sync     每天 02:05 与 14:05（Asia/Shanghai）→ 对 active 且非 dropped 账号入队 account_sync（priority 5）
-- tick_work_discover    每 6 小时（00:15/06:15/12:15/18:15）→ 同上账号范围入队 work_discover（priority 6）
-- tick_work_snapshot    每 15 分钟 → 扫描近 7 天到期作品入队 work_snapshot（priority 7，单次 ≤500）
-- tick_group_recompute  每 6 小时（00:25/06:25/12:25/18:25）→ 入队 group_recompute（priority 8，全量智能分组重算）
+六个 tick：
+- tick_hot_snapshot      每 30 分钟（minute=*/30）→ hot_snapshot（priority 3）
+- tick_account_sync      每天 02:05 与 14:05（Asia/Shanghai）→ 对 active 且非 dropped 账号入队 account_sync（priority 5）
+- tick_account_snapshot  每天 03:10 → 对同一账号范围入队 account_snapshot（priority 5，每日快照兜底）
+- tick_work_discover     每 6 小时（00:15/06:15/12:15/18:15）→ 同上账号范围入队 work_discover（priority 6）
+- tick_work_snapshot     每 15 分钟 → 扫描近 7 天到期作品入队 work_snapshot（priority 7，单次 ≤500）
+- tick_group_recompute   每 6 小时（00:25/06:25/12:25/18:25）→ 入队 group_recompute（priority 8，全量智能分组重算）
 
 只有 HandlerRegistry 中存在对应 job_type 的 handler 时才注册对应 tick（避免入队无人能执行的任务）。
 """
@@ -57,6 +58,24 @@ def enqueue_account_sync_tick(conn: Any, *, now: datetime | None = None) -> list
             target_type="account",
             target_id=account_id,
             dedupe_key=f"account_sync:{account_id}",
+            priority=5,
+            now=now,
+        )
+        if job_id:
+            enqueued.append(job_id)
+    return enqueued
+
+
+def enqueue_account_snapshot_tick(conn: Any, *, now: datetime | None = None) -> list[str]:
+    """为 active 且非 dropped 且已建档账号入队每日粉丝快照任务。"""
+    enqueued: list[str] = []
+    for account_id in _active_account_ids(conn):
+        job_id = queue.enqueue(
+            conn,
+            job_type=queue.JOB_ACCOUNT_SNAPSHOT,
+            target_type="account",
+            target_id=account_id,
+            dedupe_key=f"account_snapshot:{account_id}",
             priority=5,
             now=now,
         )
@@ -154,6 +173,15 @@ def _run_account_sync_tick(database_url: str) -> None:
     )
 
 
+def _run_account_snapshot_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        count = len(enqueue_account_snapshot_tick(conn))
+    logger.info(
+        "scheduler.tick_done",
+        extra={"event": "scheduler_tick_done", "tick": "tick_account_snapshot", "enqueued": count},
+    )
+
+
 def _run_work_discover_tick(database_url: str) -> None:
     with db.connect(database_url, connect_timeout=5) as conn:
         count = len(enqueue_work_discover_tick(conn))
@@ -185,6 +213,7 @@ def _run_group_recompute_tick(database_url: str) -> None:
 _TICK_SPECS = (
     ("hot_snapshot", "tick_hot_snapshot", _run_hot_snapshot_tick, {"minute": "*/30"}),
     ("account_sync", "tick_account_sync", _run_account_sync_tick, {"hour": "2,14", "minute": "5"}),
+    ("account_snapshot", "tick_account_snapshot", _run_account_snapshot_tick, {"hour": "3", "minute": "10"}),
     ("work_discover", "tick_work_discover", _run_work_discover_tick, {"hour": "*/6", "minute": "15"}),
     ("work_snapshot", "tick_work_snapshot", _run_work_snapshot_tick, {"minute": "*/15"}),
     ("group_recompute", "tick_group_recompute", _run_group_recompute_tick, {"hour": "*/6", "minute": "25"}),

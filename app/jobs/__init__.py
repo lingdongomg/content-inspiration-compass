@@ -9,6 +9,7 @@ from app.jobs.handlers import (
     register_default_handlers,
 )
 from app.jobs.queue import (
+    JOB_ACCOUNT_SNAPSHOT,
     JOB_ACCOUNT_SYNC,
     JOB_COMMENT_SYNC,
     JOB_GROUP_RECOMPUTE,
@@ -40,6 +41,7 @@ __all__ = [
     "JobHandler",
     "failure_info_from_exception",
     "register_default_handlers",
+    "JOB_ACCOUNT_SNAPSHOT",
     "JOB_ACCOUNT_SYNC",
     "JOB_COMMENT_SYNC",
     "JOB_GROUP_RECOMPUTE",

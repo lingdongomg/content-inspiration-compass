@@ -15,7 +15,7 @@
 | 需求与方案冻结（PRD v0.2） | ✅ 完成 |
 | W1 采集源验证方案 + 本地数据栈 / 25 张表 / 探测脚本 | ✅ 完成（`w1/`） |
 | SDD 规格与任务树（OpenSpec） | ✅ 已就绪（`openspec/`） |
-| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座、T1 采集底座已完成；T2 账号资产库进行中（T2-F1 添加建档 / T2-F2 角色状态备注 / T2-F3 标签体系 / T2-F4 静态与智能分组已完成）；见任务清单 |
+| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座、T1 采集底座已完成；T2 账号资产库进行中（T2-F1 添加建档 / T2-F2 角色状态备注 / T2-F3 标签体系 / T2-F4 静态与智能分组 / T2-F5 粉丝快照与画像卡已完成）；见任务清单 |
 
 任务进度、勾选状态以 [`openspec/changes/tracklens-product/tasks.md`](openspec/changes/tracklens-product/tasks.md) 为准。
 
@@ -64,7 +64,7 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 
 | 服务 | 地址 | 说明 |
 |---|---|---|
-| Web 工作台 | http://127.0.0.1:3000 | 前端基座 + `/accounts` 账号添加与自动建档、角色/状态/备注、标签与内容形式确认、静态/智能分组（T2-F1…F4）已可用；填写 `COLLECTOR_API_KEY` 后粘贴抖音主页链接即可建档并查看最近作品 |
+| Web 工作台 | http://127.0.0.1:3000 | 前端基座 + `/accounts` 账号添加与自动建档、角色/状态/备注、标签与内容形式确认、静态/智能分组、`/accounts/[id]` 画像卡（T2-F1…F5）已可用；填写 `COLLECTOR_API_KEY` 后粘贴抖音主页链接即可建档并查看最近作品与画像卡 |
 | API | http://127.0.0.1:8100 | 健康检查 `/api/health`（FastAPI 文档 `/docs`） |
 | PostgreSQL 16 + pgvector | 127.0.0.1:5433 | 用户/库 `tracklens`，本地默认密码见 `.env.example` |
 | Redis | 127.0.0.1:6380 | 任务队列与缓存（T1 起使用） |

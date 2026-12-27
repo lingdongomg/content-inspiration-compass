@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ClipboardEvent } from "react";
+import Link from "next/link";
 import clsx from "clsx";
 import { LoadingBlock } from "@/components/ui/AsyncStates";
 import { AccountStatusNotice } from "@/components/ui/AccountStatusNotice";
@@ -231,6 +232,9 @@ function AccountCard({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Link href={`/accounts/${detail.id}`} className="btn-ghost px-2.5 py-1.5 text-xs">
+            画像卡
+          </Link>
           <button type="button" className="btn-ghost px-2.5 py-1.5 text-xs" onClick={onRefresh}>
             刷新
           </button>

@@ -70,6 +70,7 @@ __all__ = [
     "add_account",
     "rebuild_account",
     "get_account_detail",
+    "get_account_summary",
     "update_account",
     "me_binding",
     "run_account_sync",
@@ -102,6 +103,11 @@ def _get_account(conn: Any, account_id: str) -> dict[str, Any] | None:
         (account_id,),
     ).fetchone()
     return _account_from_row(row) if row else None
+
+
+def get_account_summary(conn: Any, account_id: str) -> dict[str, Any] | None:
+    """账号摘要（不含 recent_works）；不存在返回 None。供画像卡/快照等模块复用。"""
+    return _get_account(conn, account_id)
 
 
 def _resolve_sec_uid(
@@ -495,6 +501,15 @@ def run_account_sync(
             logger.exception(
                 "account.system_tags_failed",
                 extra={"event": "account_tags_failed", "account_id": account_id},
+            )
+        try:
+            from app.accounts.snapshots import capture_account_snapshot
+
+            capture_account_snapshot(conn, account_id, now=current)
+        except Exception:  # noqa: BLE001 - 快照写入失败不应让建档回滚/失败
+            logger.exception(
+                "account.snapshot_failed",
+                extra={"event": "account_snapshot_failed", "account_id": account_id},
             )
         return HandlerResult(
             items_count=1 + len(works),

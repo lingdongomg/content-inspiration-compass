@@ -83,6 +83,27 @@ def collect_status(account_id: str, request: Request) -> dict:
     }
 
 
+@router.get("/{account_id}/profile-card")
+def profile_card(account_id: str, request: Request, days: int = 30) -> dict:
+    """账号画像卡：基础信息 + 粉丝走势（7/30/90 日）+ 更新频率 + 近 30 天爆款率 + 内容形式分布
+    + 发布时段分布 + 高频热词 + 最近 20 条作品。"""
+    from app.accounts import profile_card as profile_card_service
+
+    if days not in (7, 30, 90):
+        raise AppError(
+            "VALIDATION_ERROR",
+            "请求参数校验失败",
+            status_code=422,
+            details={"errors": [{"loc": "query.days", "msg": "days 仅支持 7 / 30 / 90"}]},
+        )
+    normalized = _parse_account_id(account_id)
+    with _connect(request) as conn:
+        card = profile_card_service.get_profile_card(conn, normalized, days=days)
+    if card is None:
+        raise not_found("account", account_id)
+    return card
+
+
 @router.post("/{account_id}/resume")
 def resume(account_id: str, request: Request) -> dict:
     """人工确认已完成重新登录后，将账号恢复为 active（login_required / error / paused 可恢复）。"""

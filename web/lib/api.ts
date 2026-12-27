@@ -527,3 +527,108 @@ export function removeGroupMember(
     { method: "DELETE" },
   );
 }
+
+// --------------------------------------------------------------------------- 粉丝快照与画像卡（T2-F5）
+
+export interface AccountSnapshotPoint {
+  stat_date: string;
+  followers: number | null;
+  total_likes: number | null;
+  works_count: number | null;
+  delta_followers: number | null;
+  captured_at: string;
+}
+
+export interface FollowerTrend {
+  days: 7 | 30 | 90;
+  start_date: string;
+  end_date: string;
+  points: AccountSnapshotPoint[];
+  point_count: number;
+  insufficient_history: boolean;
+  hint: string | null;
+}
+
+export interface UpdateFrequency {
+  window_days: number;
+  posts_30d: number;
+  weekly_posts: number;
+  tag: string;
+  label: string;
+  last_publish_at: string | null;
+}
+
+export interface BurstMetrics {
+  window_days: number;
+  sample: number;
+  viral: number;
+  rate: number | null;
+  rate_percent: number | null;
+  tag: string | null;
+  label: string | null;
+  insufficient_sample: boolean;
+}
+
+export interface ContentFormShare {
+  form: string;
+  confirmed: boolean;
+  source: "auto" | "manual";
+  confidence: number | null;
+  ratio: number;
+}
+
+export interface WorkTypeShare {
+  work_type: string;
+  label: string;
+  count: number;
+  ratio: number;
+}
+
+export interface PublishHours {
+  basis_works: number;
+  hours: number[];
+  by_weekday_hour: number[][];
+  weekday_labels: string[];
+  peak_hour: number | null;
+  peak_count: number;
+}
+
+export interface TopWord {
+  word: string;
+  count: number;
+  score: number;
+  kind: "hashtag" | "keyword";
+}
+
+export interface ProfileWork {
+  work_id: string;
+  title: string | null;
+  cover_url: string | null;
+  web_url: string | null;
+  publish_time: string | null;
+  work_type: string;
+  duration_sec: number | null;
+  hashtags: string[];
+  stats: { digg: number; comment: number; collect: number; share: number };
+}
+
+export interface ProfileCard {
+  account: AccountSummary;
+  generated_at: string;
+  trend: FollowerTrend;
+  update_frequency: UpdateFrequency;
+  burst: BurstMetrics;
+  content_forms: ContentFormShare[];
+  work_types: WorkTypeShare[];
+  publish_hours: PublishHours;
+  top_words: TopWord[];
+  recent_works: ProfileWork[];
+}
+
+export function getProfileCard(accountId: string, days: 7 | 30 | 90): Promise<ProfileCard> {
+  return apiFetch<ProfileCard>(
+    `/api/accounts/${encodeURIComponent(accountId)}/profile-card?days=${days}`,
+    {},
+    { timeoutMs: 10_000 },
+  );
+}

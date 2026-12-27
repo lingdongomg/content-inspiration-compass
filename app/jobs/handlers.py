@@ -79,14 +79,16 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
 
     - account_sync（T2-F1）：延迟导入避免模块循环依赖；
     - group_recompute（T2-F4）：定时/手动重算所有智能分组成员快照；
+    - account_snapshot（T2-F5）：每日账号粉丝/获赞/作品数快照；
     - 其余 job_type（work_discover/work_detail/work_snapshot/comment_sync/hot_snapshot 等）
       由 T3/T4/T6 模块实现后在此追加注册；调度器按 handler 存在与否自动启用对应定时 tick。
     """
-    from app.accounts.handler import account_sync_handler
+    from app.accounts.handler import account_snapshot_handler, account_sync_handler
     from app.groups.handler import group_recompute_handler
 
     registry.register("account_sync", account_sync_handler)
     registry.register("group_recompute", group_recompute_handler)
+    registry.register("account_snapshot", account_snapshot_handler)
 
 
 __all__ = [
