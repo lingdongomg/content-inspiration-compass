@@ -1,7 +1,7 @@
 """应用配置（design.md D1/D2；T0-F3）。
 
 优先级约定：
-- 部署级与敏感项（数据库/Redis 地址、LLM Base/Key/Model、采集器地址）：只来自环境变量，不入库、不入日志；
+- 部署级与敏感项（数据库地址、LLM Base/Key/Model、采集器地址）：只来自环境变量，不入库、不入日志；
 - 运行期可调项（如 llm.daily_token_limit）：env 显式提供 > app_settings 表 > 代码默认值。
 """
 
@@ -25,7 +25,6 @@ class Settings(BaseSettings):
 
     app_env: str = "local"
     database_url: str = "postgresql+psycopg://tracklens:tracklens_dev_only@postgres:5432/tracklens"
-    redis_url: str = "redis://redis:6379/0"
     collector_base_url: str = "http://host.docker.internal:8000"
 
     # 频控参数（T1-F4）：相邻请求随机间隔 [min, max] 秒；全局令牌桶容量与补充速率

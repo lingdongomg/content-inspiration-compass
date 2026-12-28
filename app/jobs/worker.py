@@ -43,6 +43,17 @@ class Worker:
             )
         return count
 
+    def _finalize_terminal_failure(self, conn, job, error: str, *, now: datetime) -> None:
+        """P0 遗留任务：Worker 把任务判为 nonretryable/耗尽（含账号熔断）时，同步业务表终态避免卡住 pending。"""
+        if job.job_type == queue.JOB_COMMENT_REPLIES_SYNC:
+            from app.comments.service import mark_comment_replies_sync_failed
+
+            mark_comment_replies_sync_failed(conn, job.target_id, error)
+        elif job.job_type == queue.JOB_ACCOUNT_RESOLVE:
+            from app.accounts.service import mark_resolve_job_failed
+
+            mark_resolve_job_failed(conn, (job.payload or {}).get("resolve_id"), error, now=now)
+
     def run_once(self, *, now: datetime | None = None) -> bool:
         """认领并执行一条到期任务；没有可执行任务时返回 False。"""
         current = queue.ensure_utc(now)
@@ -58,6 +69,7 @@ class Worker:
             if handler is None:
                 error = f"no handler registered for job_type '{job.job_type}'"
                 queue.fail(conn, job, error=error, retryable=False, now=current, duration_ms=0)
+                self._finalize_terminal_failure(conn, job, error, now=current)
                 logger.error(
                     "worker.job.no_handler",
                     extra={
@@ -95,6 +107,7 @@ class Worker:
                         duration_ms=duration_ms,
                         now=current,
                     )
+                    self._finalize_terminal_failure(conn, job, f"ACCOUNT_LOGIN_REQUIRED: {info.error}", now=current)
                     logger.error(
                         "worker.job.login_required",
                         extra={
@@ -118,6 +131,8 @@ class Worker:
                     duration_ms=duration_ms,
                     now=current,
                 )
+                if new_status != "queued":
+                    self._finalize_terminal_failure(conn, job, info.error, now=current)
                 if circuit.is_collector_auth_error(exc):
                     logger.error(
                         "worker.job.collector_auth_error",

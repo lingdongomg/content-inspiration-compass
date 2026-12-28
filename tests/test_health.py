@@ -1,10 +1,10 @@
-"""健康检查测试（T0-F3）：路由单元测试 + 真实探测函数的失败脱敏。"""
+"""健康检查测试（T0-F3 + P1-9）：路由单元测试 + 真实探测函数的失败脱敏。"""
 
 from fastapi.testclient import TestClient
 
 from app.api import health as health_api
 from app.config import Settings
-from app.health import check_database, check_redis
+from app.health import check_database
 from app.main import create_app
 
 
@@ -17,7 +17,6 @@ def test_live_does_not_touch_dependencies(monkeypatch):
         raise AssertionError("live probe must not check dependencies")
 
     monkeypatch.setattr(health_api, "check_database", _boom)
-    monkeypatch.setattr(health_api, "check_redis", _boom)
     resp = _client().get("/api/health/live")
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok", "service": "api", "version": "0.1.0"}
@@ -25,13 +24,13 @@ def test_live_does_not_touch_dependencies(monkeypatch):
 
 def test_health_ok(monkeypatch):
     monkeypatch.setattr(health_api, "check_database", lambda s: {"status": "ok", "latency_ms": 1.2})
-    monkeypatch.setattr(health_api, "check_redis", lambda s: {"status": "ok", "latency_ms": 0.3})
     resp = _client().get("/api/health")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
     assert body["checks"]["database"]["status"] == "ok"
-    assert body["checks"]["redis"]["status"] == "ok"
+    # P1-9：Redis 已从关键路径摘除，健康检查不再依赖 Redis
+    assert "redis" not in body["checks"]
 
 
 def test_health_degraded_when_db_fails(monkeypatch):
@@ -40,13 +39,12 @@ def test_health_degraded_when_db_fails(monkeypatch):
         "check_database",
         lambda s: {"status": "error", "error": "OperationalError", "latency_ms": 2000.0},
     )
-    monkeypatch.setattr(health_api, "check_redis", lambda s: {"status": "ok", "latency_ms": 0.3})
     resp = _client().get("/api/health")
     assert resp.status_code == 503
     body = resp.json()
     assert body["status"] == "degraded"
     assert body["checks"]["database"]["error"] == "OperationalError"
-    assert "error" not in body["checks"]["redis"]
+    assert "redis" not in body["checks"]
 
 
 def test_check_database_hides_dsn_on_failure():
@@ -57,9 +55,7 @@ def test_check_database_hides_dsn_on_failure():
     assert "secretpw" not in str(result)
 
 
-def test_check_redis_hides_url_on_failure():
-    settings = Settings(redis_url="redis://:secretpw@127.0.0.1:1/0")
-    result = check_redis(settings)
-    assert result["status"] == "error"
-    assert result["error"]
-    assert "secretpw" not in str(result)
+def test_settings_has_no_redis_dependency():
+    """P1-9：Settings 不再暴露/要求 Redis 配置。"""
+    settings = Settings()
+    assert not hasattr(settings, "redis_url")

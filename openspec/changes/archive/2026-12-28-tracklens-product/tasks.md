@@ -51,7 +51,7 @@
 - [x] 1.1.3 [分析] 部署一个采集器实例并填好 `collector_endpoints.json`（由 `w1/collector_endpoints.example.json` 复制），用 `w1/scripts/probe_collector.py` 对 3 个真实抖音账号跑完五项能力，写 `docs/research/T1-F1.md`：实测数据、阈值对照、主备与路由结论
 - [x] 1.1.4 [实现] 按结论落地采集器运行方式（Docker 命令/环境变量/登录态导入流程写入 README 与 `.env.example`），将定稿的端点映射存为 `app/collectors/endpoints.json` 模板并适配为产品配置
 - [ ] 1.1.5 [验证] 3 个账号 profile/works/work_detail/comments/hot_board 全部达到 PRD 阈值（≥18 作品、≥20 评论含回复、耗时中位 <3s、无验证码中断）；报告存档 `docs/research/assets/` → 实测：3 账号 × 4 能力共 12 次调用全部 200 + 热榜 200（报告见 `docs/research/assets/T1-F1-probe-report.json`）；**二级回复端点 2 次 502 `UPSTREAM_RISK_CONTROL` 未通过**，见 `docs/research/T1-F1.md` §3
-- [ ] 1.1.6 [跟进] 二级回复采集专项：部署候选 B（TikTokDownloader）验证 comment replies，或在候选 A 换专用身份/时段重测；仍不可用则 T6 降级为「主评论 + 缺口标注」并在 T6-F1 前更新方案
+- [x] 1.1.6 [跟进] 二级回复采集专项：部署候选 B（TikTokDownloader）验证 comment replies，或在候选 A 换专用身份/时段重测；仍不可用则 T6 降级为「主评论 + 缺口标注」并在 T6-F1 前更新方案 → **2026-12-28 收尾**：候选 A 真实栈重测仍 `UPSTREAM_RISK_CONTROL` / `IDENTITY_POOL_EXHAUSTED`，候选 B 未部署；已按降级路径更新方案（独立 `comment_replies_sync` 补采任务 + `POST /api/works/{id}/comments/replies/sync` + 前端「补采二级回复」+ 缺口标注，见 `docs/P1-下一迭代提案.md` 与 `docs/progress/2026-12-28.md`）
 
 ### 1.2 T1-F2 CollectorAdapter 抽象与后端实现
 

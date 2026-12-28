@@ -8,12 +8,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from datetime import datetime
 from typing import Any
 
 from app.accounts.parsing import AccountInputError, ParsedAccountRef, parse_account_input
+from app.collectors import (
+    CAP_PROFILE,
+    CapabilityNotConfiguredError,
+    CollectorError,
+    get_registry,
+)
 from app.collectors.models import (
     AccountProfile,
     Page,
@@ -68,6 +75,10 @@ __all__ = [
     "ParsedAccountRef",
     "ROLE_VALUES",
     "add_account",
+    "submit_account_input",
+    "get_resolve_request",
+    "mark_resolve_job_failed",
+    "run_account_resolve",
     "rebuild_account",
     "get_account_detail",
     "get_account_summary",
@@ -110,26 +121,7 @@ def get_account_summary(conn: Any, account_id: str) -> dict[str, Any] | None:
     return _get_account(conn, account_id)
 
 
-def _resolve_sec_uid(
-    conn: Any,
-    parsed: ParsedAccountRef,
-    raw_input: str,
-    *,
-    adapter: Any | None,
-) -> str:
-    if parsed.sec_uid:
-        return parsed.sec_uid
-    platform = parsed.platform
-    if adapter is None:
-        from app.collectors import CAP_PROFILE, get_registry
-
-        adapter = get_registry().backend_for(CAP_PROFILE, platform=platform)
-    resolver = getattr(adapter, "resolve_account_sec_uid", None) or getattr(adapter, "resolve_account_identity", None)
-    if not callable(resolver):
-        raise AccountInputError(
-            f"当前采集器不支持自动解析链接，请粘贴主页链接（含账号路径）或账号 ID（{platform}）"
-        )
-    resolved = resolver(parsed.raw_url or raw_input)
+def _validate_resolved_sec_uid(platform: str, resolved: Any) -> str:
     if platform == "douyin":
         if not resolved or not isinstance(resolved, str) or len(resolved) < 24 or not resolved.startswith("MS4wLjABAAAA"):
             raise AccountInputError(
@@ -143,6 +135,45 @@ def _resolve_sec_uid(
     return resolved.strip()
 
 
+def _resolver_for(adapter: Any) -> Any:
+    return getattr(adapter, "resolve_account_sec_uid", None) or getattr(adapter, "resolve_account_identity", None)
+
+
+def _resolve_sec_uid(
+    conn: Any,
+    parsed: ParsedAccountRef,
+    raw_input: str,
+    *,
+    adapter: Any | None,
+) -> str:
+    if parsed.sec_uid:
+        return parsed.sec_uid
+    platform = parsed.platform
+    if adapter is None:
+        adapter = get_registry().backend_for(CAP_PROFILE, platform=platform)
+    resolver = _resolver_for(adapter)
+    if not callable(resolver):
+        raise AccountInputError(
+            f"当前采集器不支持自动解析链接，请粘贴主页链接（含账号路径）或账号 ID（{platform}）"
+        )
+    resolved = resolver(parsed.raw_url or raw_input)
+    return _validate_resolved_sec_uid(platform, resolved)
+
+
+def _normalize_add_args(role: str, note: str | None) -> str | None:
+    if role not in ROLE_ALLOWED:
+        raise ValueError(f"invalid role: {role!r} (allowed: {', '.join(ROLE_ALLOWED)})")
+    return note.strip()[:500] if isinstance(note, str) and note.strip() else None
+
+
+def _ensure_track_exists(conn: Any, track_id: str | None) -> None:
+    if track_id is None:
+        return
+    exists = conn.execute("SELECT 1 FROM tracks WHERE id = %s", (track_id,)).fetchone()
+    if exists is None:
+        raise TrackNotFoundError(f"track not found: {track_id}")
+
+
 def add_account(
     conn: Any,
     raw_input: str,
@@ -154,19 +185,33 @@ def add_account(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """添加账号：解析输入 → 幂等创建/复用账号 → 入队 account_sync；返回 {account, created, job_id, resolved_sec_uid}。"""
-    if role not in ROLE_ALLOWED:
-        raise ValueError(f"invalid role: {role!r} (allowed: {', '.join(ROLE_ALLOWED)})")
-    note_text = note.strip()[:500] if isinstance(note, str) and note.strip() else None
-
+    note_text = _normalize_add_args(role, note)
     parsed = parse_account_input(raw_input)
-    platform = parsed.platform
     sec_uid = _resolve_sec_uid(conn, parsed, raw_input, adapter=adapter)
+    _ensure_track_exists(conn, track_id)
+    return _add_account_with_identity(
+        conn,
+        platform=parsed.platform,
+        sec_uid=sec_uid,
+        role=role,
+        note_text=note_text,
+        track_id=track_id,
+        now=now,
+    )
 
-    if track_id is not None:
-        exists = conn.execute("SELECT 1 FROM tracks WHERE id = %s", (track_id,)).fetchone()
-        if exists is None:
-            raise TrackNotFoundError(f"track not found: {track_id}")
 
+def _add_account_with_identity(
+    conn: Any,
+    *,
+    platform: str,
+    sec_uid: str,
+    role: str,
+    note_text: str | None,
+    track_id: str | None,
+    now: datetime | None,
+) -> dict[str, Any]:
+    """已知 (platform, sec_uid) 时幂等创建/复用账号并确保 pending 账号有 account_sync 任务。"""
+    _ensure_track_exists(conn, track_id)
     with conn.transaction():
         existing = conn.execute(
             f"SELECT {_ACCOUNT_COLUMNS} FROM accounts WHERE platform = %s AND platform_uid = %s FOR UPDATE",
@@ -229,6 +274,284 @@ def add_account(
             "job_id": job_id,
             "resolved_sec_uid": sec_uid,
         }
+
+
+# --------------------------------------------------------------------------- P0-4 异步链接解析
+
+
+_RESOLVE_COLUMNS = (
+    "id::text, input, platform, role, note, track_id::text, status, sec_uid, account_id::text, "
+    "account_created, result_job_id::text, error_code, error_message, created_at, finished_at"
+)
+_RESOLVE_KEYS = (
+    "resolve_id", "input", "platform", "role", "note", "track_id", "status", "sec_uid", "account_id",
+    "account_created", "job_id", "error_code", "error_message", "created_at", "finished_at",
+)
+
+
+def _resolve_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    data = dict(zip(_RESOLVE_KEYS, row))
+    data["created"] = bool(data.pop("account_created"))
+    return data
+
+
+def _active_resolve_job_id(conn: Any, resolve_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT id::text FROM collection_jobs WHERE dedupe_key = %s AND status IN ('queued', 'running')",
+        (f"account_resolve:{resolve_id}",),
+    ).fetchone()
+    return str(row[0]) if row else None
+
+
+def _resolving_payload(resolve_id: str, *, job_id: str | None, input_text: str | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": "resolving",
+        "resolve_id": resolve_id,
+        "job_id": job_id,
+        "created": False,
+        "account": None,
+        "resolved_sec_uid": None,
+        "message": "链接解析已转入后台任务，解析完成后自动加入账号列表并开始建档",
+    }
+    if input_text is not None:
+        payload["input"] = input_text
+    return payload
+
+
+def submit_account_input(
+    conn: Any,
+    raw_input: str,
+    *,
+    role: str = "benchmark",
+    note: str | None = None,
+    track_id: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """账号添加入口（API 使用）：可直接识别的主页链接/ID 同步建档；短链/分享口令提交后台解析。
+
+    P0-4：网络解析（采集器 resolve-url / 短链跳转解析）不在 HTTP 请求线程内执行；
+    返回 `status='resolving'` + resolve_id，配合 GET /api/accounts/resolves/{id} 轮询。
+    """
+    note_text = _normalize_add_args(role, note)
+    parsed = parse_account_input(raw_input)
+    if parsed.sec_uid:
+        result = add_account(
+            conn,
+            raw_input,
+            role=role,
+            note=note,
+            track_id=track_id,
+            now=now,
+        )
+        result["status"] = "resolved"
+        return result
+
+    _ensure_track_exists(conn, track_id)
+    raw_text = raw_input.strip()
+    input_hash = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+
+    with conn.transaction():
+        existing = conn.execute(
+            f"SELECT {_RESOLVE_COLUMNS} FROM account_resolve_requests "
+            "WHERE input_hash = %s AND status IN ('pending', 'resolving') FOR UPDATE",
+            (input_hash,),
+        ).fetchone()
+        if existing is not None:
+            data = _resolve_from_row(existing)
+            job_id = _active_resolve_job_id(conn, data["resolve_id"])
+            if job_id is None:
+                job_id = queue.enqueue(
+                    conn,
+                    job_type=queue.JOB_ACCOUNT_RESOLVE,
+                    target_type="all",
+                    target_id="*",
+                    dedupe_key=f"account_resolve:{data['resolve_id']}",
+                    priority=queue.JOB_PRIORITIES[queue.JOB_ACCOUNT_RESOLVE],
+                    payload={"resolve_id": data["resolve_id"]},
+                    now=now,
+                )
+            return _resolving_payload(data["resolve_id"], job_id=job_id, input_text=raw_text)
+
+        inserted = conn.execute(
+            """
+            INSERT INTO account_resolve_requests (input, input_hash, platform, role, note, track_id)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING id::text
+            """,
+            (raw_text, input_hash, parsed.platform, role, note_text, track_id),
+        ).fetchone()
+        assert inserted is not None
+        resolve_id = str(inserted[0])
+        job_id = queue.enqueue(
+            conn,
+            job_type=queue.JOB_ACCOUNT_RESOLVE,
+            target_type="all",
+            target_id="*",
+            dedupe_key=f"account_resolve:{resolve_id}",
+            priority=queue.JOB_PRIORITIES[queue.JOB_ACCOUNT_RESOLVE],
+            payload={"resolve_id": resolve_id},
+            now=now,
+        )
+    return _resolving_payload(resolve_id, job_id=job_id, input_text=raw_text)
+
+
+def mark_resolve_job_failed(conn: Any, resolve_id: Any, error: str, *, now: datetime | None = None) -> None:
+    """Worker 终端失败回调：任务 failed/dead 或账号熔断时，将解析请求同步为 failed，避免永久 pending。"""
+    try:
+        normalized = str(uuid.UUID(str(resolve_id)))
+    except (ValueError, AttributeError, TypeError):
+        return
+    _mark_resolve_failed(
+        conn,
+        normalized,
+        "ACCOUNT_RESOLVE_FAILED",
+        str(error)[:1000],
+        now=ensure_utc(now),
+    )
+
+
+def get_resolve_request(conn: Any, resolve_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        f"SELECT {_RESOLVE_COLUMNS} FROM account_resolve_requests WHERE id = %s",
+        (resolve_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    data = _resolve_from_row(row)
+    account = _get_account(conn, data["account_id"]) if data.get("account_id") else None
+    data["account"] = account
+    return data
+
+
+def _mark_resolve_failed(conn: Any, resolve_id: str, code: str, message: str, *, now: datetime) -> None:
+    conn.execute(
+        """
+        UPDATE account_resolve_requests
+        SET status = 'failed', error_code = %s, error_message = %s, finished_at = %s
+        WHERE id = %s AND status <> 'succeeded'
+        """,
+        (code[:100], message[:1000], now, resolve_id),
+    )
+
+
+def _mark_resolve_retryable(conn: Any, resolve_id: str, message: str) -> None:
+    conn.execute(
+        """
+        UPDATE account_resolve_requests
+        SET status = CASE WHEN status = 'resolving' THEN 'pending' ELSE status END,
+            error_message = %s
+        WHERE id = %s AND status NOT IN ('succeeded', 'failed')
+        """,
+        (message[:1000], resolve_id),
+    )
+
+
+def run_account_resolve(
+    conn: Any,
+    job: JobRow,
+    *,
+    adapter: Any | None = None,
+    now: datetime | None = None,
+) -> HandlerResult:
+    """account_resolve 任务（Worker）：在后台用采集器解析短链/分享口令，成功后自动建档并入队 account_sync。"""
+    current = ensure_utc(now)
+    resolve_id_raw = (job.payload or {}).get("resolve_id")
+    try:
+        resolve_id = str(uuid.UUID(str(resolve_id_raw)))
+    except (ValueError, AttributeError, TypeError):
+        raise PermanentJobError(f"account_resolve job has invalid resolve_id: {resolve_id_raw!r}") from None
+    row = conn.execute(
+        f"SELECT {_RESOLVE_COLUMNS} FROM account_resolve_requests WHERE id = %s",
+        (resolve_id,),
+    ).fetchone()
+    if row is None:
+        raise PermanentJobError(f"account resolve request not found: {resolve_id}")
+    data = _resolve_from_row(row)
+    if data["status"] == "succeeded" and data.get("account_id"):
+        return HandlerResult(
+            items_count=1,
+            request_info={"resolve_id": resolve_id, "account_id": data["account_id"], "created": data["created"], "idempotent": True},
+        )
+    if data["status"] == "failed":
+        raise PermanentJobError(data.get("error_message") or "账号链接解析失败")
+
+    conn.execute(
+        "UPDATE account_resolve_requests SET status = 'resolving', error_code = NULL, error_message = NULL WHERE id = %s",
+        (resolve_id,),
+    )
+    try:
+        parsed = parse_account_input(data["input"])
+    except AccountInputError as exc:
+        _mark_resolve_failed(conn, resolve_id, "INVALID_ACCOUNT_INPUT", str(exc), now=current)
+        raise PermanentJobError(str(exc)) from None
+
+    adapter_name: str | None = None
+    try:
+        if adapter is None:
+            adapter = get_registry().backend_for(CAP_PROFILE, platform=parsed.platform)
+        adapter_name = getattr(adapter, "name", None)
+        resolver = _resolver_for(adapter)
+        if not callable(resolver):
+            message = f"当前采集器不支持自动解析链接，请粘贴主页链接（含账号路径）或账号 ID（{parsed.platform}）"
+            _mark_resolve_failed(conn, resolve_id, "ACCOUNT_RESOLVE_UNSUPPORTED", message, now=current)
+            raise PermanentJobError(message)
+        try:
+            resolved = resolver(parsed.raw_url or data["input"])
+        except (CapabilityNotConfiguredError, CollectorError) as exc:
+            message = f"{getattr(exc, 'code', type(exc).__name__)}: {getattr(exc, 'message', str(exc))}"
+            retryable = bool(getattr(exc, "retryable", False)) and job.attempts < job.max_attempts
+            if retryable:
+                _mark_resolve_retryable(conn, resolve_id, message)
+            else:
+                _mark_resolve_failed(conn, resolve_id, str(getattr(exc, "code", "ACCOUNT_RESOLVE_FAILED")), message, now=current)
+            raise
+        try:
+            sec_uid = _validate_resolved_sec_uid(parsed.platform, resolved)
+        except AccountInputError as exc:
+            _mark_resolve_failed(conn, resolve_id, "ACCOUNT_RESOLVE_FAILED", str(exc), now=current)
+            raise PermanentJobError(str(exc)) from None
+
+        result = _add_account_with_identity(
+            conn,
+            platform=parsed.platform,
+            sec_uid=sec_uid,
+            role=data["role"],
+            note_text=data.get("note"),
+            track_id=data.get("track_id"),
+            now=current,
+        )
+        account = result["account"]
+        conn.execute(
+            """
+            UPDATE account_resolve_requests
+            SET status = 'succeeded', sec_uid = %s, account_id = %s, account_created = %s,
+                result_job_id = %s, error_code = NULL, error_message = NULL, finished_at = %s
+            WHERE id = %s
+            """,
+            (sec_uid, account["id"], bool(result["created"]), result["job_id"], current, resolve_id),
+        )
+        return HandlerResult(
+            items_count=1,
+            adapter=adapter_name,
+            http_status=200,
+            request_info={
+                "resolve_id": resolve_id,
+                "account_id": account["id"],
+                "created": bool(result["created"]),
+                "job_id": result["job_id"],
+            },
+        )
+    except PermanentJobError:
+        raise
+    except CollectorError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        message = f"{type(exc).__name__}: {exc}"
+        if job.attempts >= job.max_attempts:
+            _mark_resolve_failed(conn, resolve_id, "ACCOUNT_RESOLVE_FAILED", message, now=current)
+        else:
+            _mark_resolve_retryable(conn, resolve_id, message)
+        raise
 
 
 def rebuild_account(conn: Any, account_id: str, *, now: datetime | None = None) -> dict[str, Any]:

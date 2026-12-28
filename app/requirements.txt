@@ -2,7 +2,6 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 psycopg[binary]==3.2.3
 pydantic-settings==2.7.1
-redis==5.2.1
 APScheduler==3.11.0
 jieba==0.42.1
 python-multipart==0.0.20

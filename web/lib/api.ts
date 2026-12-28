@@ -166,10 +166,29 @@ export interface AccountDetail extends AccountSummary {
 }
 
 export interface AddAccountResult {
-  account: AccountSummary;
+  status?: "resolved" | "resolving";
+  account: AccountSummary | null;
   created: boolean;
   job_id: string | null;
-  resolved_sec_uid: string;
+  resolved_sec_uid: string | null;
+  resolve_id?: string;
+  message?: string;
+}
+
+export interface AccountResolveState {
+  resolve_id: string;
+  input?: string;
+  platform: string;
+  role: string;
+  status: "pending" | "resolving" | "succeeded" | "failed";
+  sec_uid: string | null;
+  account: AccountSummary | null;
+  created: boolean;
+  job_id: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 export function addAccount(input: string, role?: string): Promise<AddAccountResult> {
@@ -177,6 +196,14 @@ export function addAccount(input: string, role?: string): Promise<AddAccountResu
     method: "POST",
     body: JSON.stringify(role ? { input, role } : { input }),
   });
+}
+
+export function getAccountResolve(resolveId: string): Promise<AccountResolveState> {
+  return apiFetch<AccountResolveState>(
+    `/api/accounts/resolves/${encodeURIComponent(resolveId)}`,
+    {},
+    { timeoutMs: 8_000 },
+  );
 }
 
 export function getAccountDetail(accountId: string): Promise<AccountDetail> {
@@ -2180,6 +2207,9 @@ export interface CommentSyncStatus {
   collected_replies: number;
   collected_at: string | null;
   replies_gap: boolean;
+  replies_sync_status: "none" | "pending" | "running" | "done" | "failed";
+  replies_sync_error: string | null;
+  replies_synced_at: string | null;
   cluster_status: "none" | "pending" | "running" | "done" | "failed";
   cluster_error: string | null;
   cluster_at: string | null;
@@ -2217,6 +2247,10 @@ export function getCommentStatus(workId: string): Promise<CommentSyncStatus> {
 
 export function triggerCommentSync(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
   return apiFetch(`/api/works/${encodeURIComponent(workId)}/comments/sync`, { method: "POST" }, { timeoutMs: 10_000 });
+}
+
+export function triggerCommentRepliesSync(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
+  return apiFetch(`/api/works/${encodeURIComponent(workId)}/comments/replies/sync`, { method: "POST" }, { timeoutMs: 10_000 });
 }
 
 export function triggerCommentCluster(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {

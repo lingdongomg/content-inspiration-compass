@@ -143,10 +143,11 @@ def resume(account_id: str, request: Request) -> dict:
 
 @router.post("", status_code=201)
 def create_account(payload: AccountCreateRequest, request: Request, response: Response) -> dict:
-    """添加账号并入队自动建档：新建返回 201；已存在返回 200（幂等，不新增行）。"""
+    """添加账号：可直接识别的链接/ID 同步建档（新建 201 / 已存在 200）；
+    短链或分享口令转入后台解析任务（202 + resolve_id，轮询 /api/accounts/resolves/{id}）。"""
     with _connect(request) as conn:
         try:
-            result = accounts_service.add_account(
+            result = accounts_service.submit_account_input(
                 conn,
                 payload.input,
                 role=payload.role,
@@ -157,7 +158,9 @@ def create_account(payload: AccountCreateRequest, request: Request, response: Re
             raise AppError("INVALID_ACCOUNT_INPUT", str(exc), status_code=400) from None
         except accounts_service.TrackNotFoundError:
             raise bad_request("指定的赛道不存在", details={"track_id": str(payload.track_id)}) from None
-    if not result["created"]:
+    if result.get("status") == "resolving":
+        response.status_code = 202
+    elif not result["created"]:
         response.status_code = 200
     return result
 
@@ -292,6 +295,17 @@ def get_me_binding(request: Request) -> dict:
     """当前「我的账号」（role=me）绑定情况；未设置时返回提示文案。必须定义在 /{account_id} 之前。"""
     with _connect(request) as conn:
         return accounts_service.me_binding(conn)
+
+
+@router.get("/resolves/{resolve_id}")
+def get_account_resolve(resolve_id: str, request: Request) -> dict:
+    """查询异步链接解析请求状态：pending/resolving/succeeded/failed（成功后返回 account 摘要）。"""
+    normalized = _parse_account_id(resolve_id)
+    with _connect(request) as conn:
+        result = accounts_service.get_resolve_request(conn, normalized)
+    if result is None:
+        raise not_found("account_resolve", resolve_id)
+    return result
 
 
 @router.get("/{account_id}")

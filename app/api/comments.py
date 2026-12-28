@@ -85,6 +85,17 @@ def trigger_comment_sync(work_id: str, request: Request) -> dict:
     return result
 
 
+@router.post("/{work_id}/comments/replies/sync", status_code=202)
+def trigger_comment_replies_sync(work_id: str, request: Request) -> dict:
+    """1.1.6 二级回复专项补采：主评论已完成采集且存在回复缺口时，仅补采二级回复。"""
+    normalized = _parse_work_id(work_id)
+    with _connect(request) as conn:
+        result = comment_service.enqueue_comment_replies_sync(conn, normalized)
+    if result is None:
+        raise not_found("work", work_id)
+    return result
+
+
 @router.post("/{work_id}/comments/cluster", status_code=202)
 def trigger_comment_cluster(work_id: str, request: Request) -> dict:
     """触发作品评论聚类 + 意图标注 + 需求清单（comment_cluster 任务，活跃去重）。"""

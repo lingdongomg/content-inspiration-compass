@@ -87,9 +87,9 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     - 其余 job_type（comment_sync 等）由 T6 模块实现后在此追加注册；
       调度器按 handler 存在与否自动启用对应定时 tick。
     """
-    from app.accounts.handler import account_snapshot_handler, account_sync_handler
+    from app.accounts.handler import account_snapshot_handler, account_sync_handler, account_resolve_handler
     from app.analysis.handler import work_analysis_handler, work_transcript_handler
-    from app.comments.handler import comment_cluster_handler, comment_sync_handler
+    from app.comments.handler import comment_cluster_handler, comment_replies_sync_handler, comment_sync_handler
     from app.groups.handler import group_recompute_handler
     from app.me.handler import my_review_scan_handler
     from app.reports.handler import weekly_report_handler
@@ -103,6 +103,7 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     )
 
     registry.register("account_sync", account_sync_handler)
+    registry.register("account_resolve", account_resolve_handler)
     registry.register("group_recompute", group_recompute_handler)
     registry.register("account_snapshot", account_snapshot_handler)
     registry.register("work_discover", work_discover_handler)
@@ -116,6 +117,7 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     registry.register("work_transcript", work_transcript_handler)
     registry.register("work_analysis", work_analysis_handler)
     registry.register("comment_sync", comment_sync_handler)
+    registry.register("comment_replies_sync", comment_replies_sync_handler)
     registry.register("comment_cluster", comment_cluster_handler)
     registry.register("weekly_report", weekly_report_handler)
     registry.register("my_review_scan", my_review_scan_handler)

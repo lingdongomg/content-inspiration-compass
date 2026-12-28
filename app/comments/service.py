@@ -115,6 +115,7 @@ def _work_for_comment(conn: Any, work_id: str) -> dict[str, Any] | None:
         """
         SELECT w.id::text, w.platform_work_id, w.title, w.digg, w.viral_index, w.is_viral, w.is_rising,
                w.comment_sync_status, w.comment_sync_error, w.comments_collected_at, w.comment_replies_gap,
+               w.comment_replies_sync_status, w.comment_replies_sync_error, w.comment_replies_synced_at,
                w.comment_cluster_status, w.comment_cluster_error, w.comment_cluster_at,
                a.platform_uid AS author_uid, w.platform
         FROM works w JOIN accounts a ON a.id = w.account_id
@@ -127,6 +128,7 @@ def _work_for_comment(conn: Any, work_id: str) -> dict[str, Any] | None:
     keys = (
         "id", "platform_work_id", "title", "digg", "viral_index", "is_viral", "is_rising",
         "comment_sync_status", "comment_sync_error", "comments_collected_at", "comment_replies_gap",
+        "comment_replies_sync_status", "comment_replies_sync_error", "comment_replies_synced_at",
         "comment_cluster_status", "comment_cluster_error", "comment_cluster_at", "author_uid", "platform",
     )
     data = dict(zip(keys, row))
@@ -157,6 +159,9 @@ def get_comment_status(conn: Any, work_id: str) -> dict[str, Any] | None:
         "collected_replies": work["collected_replies"],
         "collected_at": work["comments_collected_at"],
         "replies_gap": bool(work["comment_replies_gap"]),
+        "replies_sync_status": work["comment_replies_sync_status"],
+        "replies_sync_error": work["comment_replies_sync_error"],
+        "replies_synced_at": work["comment_replies_synced_at"],
         "cluster_status": work["comment_cluster_status"],
         "cluster_error": work["comment_cluster_error"],
         "cluster_at": work["comment_cluster_at"],
@@ -188,6 +193,39 @@ def enqueue_comment_sync(conn: Any, work_id: str, *, now: datetime | None = None
         "job_id": None,
         "already_running": True,
         "status": work["comment_sync_status"],
+    }
+
+
+def enqueue_comment_replies_sync(conn: Any, work_id: str, *, now: datetime | None = None) -> dict[str, Any] | None:
+    """1.1.6 二级回复补采：只重采主评论下的二级回复（dedupe=comment_replies_sync:<work>），不重拉主评论。"""
+    work = _work_for_comment(conn, work_id)
+    if work is None:
+        return None
+    current = ensure_utc(now)
+    job_id = queue.enqueue(
+        conn,
+        job_type=queue.JOB_COMMENT_REPLIES_SYNC,
+        target_type="work",
+        target_id=work_id,
+        dedupe_key=f"comment_replies_sync:{work_id}",
+        priority=queue.JOB_PRIORITIES[queue.JOB_COMMENT_REPLIES_SYNC],
+        now=current,
+    )
+    if job_id is not None:
+        conn.execute(
+            """
+            UPDATE works
+            SET comment_replies_sync_status = 'pending', comment_replies_sync_error = NULL
+            WHERE id = %s
+            """,
+            (work_id,),
+        )
+        return {"work_id": work_id, "job_id": job_id, "already_running": False, "status": "pending"}
+    return {
+        "work_id": work_id,
+        "job_id": None,
+        "already_running": True,
+        "status": work["comment_replies_sync_status"],
     }
 
 
@@ -446,10 +484,12 @@ def run_comment_sync(
                 """
                 UPDATE works
                 SET comment_sync_status = 'done', comment_sync_error = NULL, comments_collected_at = %s,
-                    comment_replies_gap = %s
+                    comment_replies_gap = %s,
+                    comment_replies_sync_status = CASE WHEN %s THEN 'failed' ELSE 'done' END,
+                    comment_replies_sync_error = NULL, comment_replies_synced_at = %s
                 WHERE id = %s
                 """,
-                (current, bool(reply_gap), work_id),
+                (current, bool(reply_gap), bool(reply_gap), current, work_id),
             )
         recompute_top_comments(conn, work_id, ratio=settings.comment_top_ratio)
         info = {
@@ -476,6 +516,179 @@ def run_comment_sync(
     except Exception as exc:  # noqa: BLE001
         reason = f"comment_sync_failed: {type(exc).__name__}: {exc}"
         _mark_sync_failed(conn, work_id, reason)
+        raise PermanentJobError(reason[:1000]) from None
+
+
+def mark_comment_replies_sync_failed(conn: Any, work_id: str, error: str) -> None:
+    """Worker 终端失败回调：任务进入 failed/dead 或账号熔断时，把作品的回复补采状态同步为 failed。"""
+    try:
+        normalized = str(uuid.UUID(str(work_id)))
+    except (ValueError, AttributeError, TypeError):
+        return
+    conn.execute(
+        """
+        UPDATE works
+        SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s,
+            comment_replies_gap = true
+        WHERE id = %s AND comment_replies_sync_status <> 'done'
+        """,
+        (str(error)[:1000], normalized),
+    )
+
+
+def run_comment_replies_sync(
+    conn: Any,
+    job: JobRow,
+    *,
+    adapter: Any | None = None,
+    settings: Settings | None = None,
+    now: datetime | None = None,
+) -> HandlerResult:
+    """1.1.6 二级回复补采任务：仅针对已有主评论且有回复缺口的主评论重新抓取二级回复并入库。
+
+    与 comment_sync 解耦：主评论采集成功但回复端点被风控降级后，可在端点恢复时单独补采，
+    不重复拉取主评论；仍失败则保持 comment_replies_gap=true 并记录失败原因，不伪造数据。
+    """
+    current = ensure_utc(now)
+    settings = settings or get_settings()
+    try:
+        work_id = str(uuid.UUID(str(job.target_id)))
+    except (ValueError, AttributeError, TypeError):
+        raise PermanentJobError(f"comment_replies_sync job has invalid target_id: {job.target_id!r}") from None
+    work = _work_for_comment(conn, work_id)
+    if work is None:
+        raise PermanentJobError(f"work not found: {work_id}")
+    platform_work_id = str(work["platform_work_id"])
+    author_uid = work.get("author_uid")
+    conn.execute(
+        "UPDATE works SET comment_replies_sync_status = 'running', comment_replies_sync_error = NULL WHERE id = %s",
+        (work_id,),
+    )
+    try:
+        reply_limit = max(0, int(settings.comment_reply_limit))
+        if not settings.comment_replies_enabled or reply_limit <= 0:
+            raise PermanentJobError("comment_replies_disabled: 评论回复采集已关闭（COMMENT_REPLIES_ENABLED / COMMENT_REPLY_LIMIT）")
+
+        rows = conn.execute(
+            """
+            SELECT c.platform_comment_id, c.reply_count,
+                   (SELECT count(*)::int FROM comments r
+                    WHERE r.work_id = c.work_id AND r.parent_id = c.platform_comment_id) AS collected_replies
+            FROM comments c
+            WHERE c.work_id = %s AND c.parent_id IS NULL AND c.reply_count > 0
+            ORDER BY c.digg_count DESC, c.platform_comment_id ASC
+            """,
+            (work_id,),
+        ).fetchall()
+        targets: list[tuple[str, int, int]] = []
+        for platform_cid, reply_count, collected_replies in rows:
+            expected = min(int(reply_count or 0), reply_limit)
+            if int(collected_replies or 0) < expected:
+                targets.append((str(platform_cid), expected, int(collected_replies or 0)))
+
+        adapter_name: str | None = None
+        reply_items: list[tuple[CommentItem, str]] = []
+        reply_gap = False
+        if targets:
+            if adapter is None:
+                try:
+                    adapter = get_registry().backend_for(CAP_COMMENT_REPLIES, platform=work.get("platform"))
+                except CollectorError as exc:
+                    reason = f"{getattr(exc, 'code', type(exc).__name__)}: {getattr(exc, 'message', str(exc))}"
+                    conn.execute(
+                        """
+                        UPDATE works
+                        SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s,
+                            comment_replies_gap = true
+                        WHERE id = %s
+                        """,
+                        (reason[:1000], work_id),
+                    )
+                    raise
+            adapter_name = getattr(adapter, "name", None)
+            for parent_cid, _expected, _existing in targets:
+                try:
+                    reply_page = adapter.fetch_comment_replies(
+                        platform_work_id, parent_cid, count=min(20, reply_limit)
+                    )
+                except (CapabilityNotConfiguredError, CollectorError) as exc:
+                    reason = f"{getattr(exc, 'code', type(exc).__name__)}: {getattr(exc, 'message', str(exc))}"
+                    retryable = bool(getattr(exc, "retryable", False)) and job.attempts < job.max_attempts
+                    next_status = "pending" if retryable else "failed"
+                    conn.execute(
+                        """
+                        UPDATE works
+                        SET comment_replies_sync_status = %s, comment_replies_sync_error = %s,
+                            comment_replies_gap = true
+                        WHERE id = %s
+                        """,
+                        (next_status, reason[:1000], work_id),
+                    )
+                    logger.warning(
+                        "comment_replies_sync.unavailable",
+                        extra={
+                            "event": "comment_replies_sync_unavailable",
+                            "work_id": work_id,
+                            "comment_id": parent_cid,
+                            "error": type(exc).__name__,
+                            "code": getattr(exc, "code", None),
+                        },
+                    )
+                    raise
+                collected = 0
+                for reply in list(getattr(reply_page, "items", None) or []):
+                    if str(reply.comment_id) == parent_cid:
+                        continue
+                    reply_items.append((reply, parent_cid))
+                    collected += 1
+                    if collected >= reply_limit:
+                        break
+            if not reply_items:
+                reply_gap = True
+
+        upserted_ids: list[str] = []
+        with conn.transaction():
+            for reply, parent_cid in reply_items:
+                is_author = bool(author_uid and reply.author_sec_uid and str(reply.author_sec_uid) == str(author_uid))
+                upserted_ids.append(
+                    _upsert_comment(conn, work_id, reply, parent_fallback=parent_cid, is_author_reply=is_author, now=current)
+                )
+            conn.execute(
+                """
+                UPDATE works
+                SET comment_replies_sync_status = 'done', comment_replies_sync_error = NULL,
+                    comment_replies_synced_at = %s, comment_replies_gap = %s
+                WHERE id = %s
+                """,
+                (current, bool(reply_gap), work_id),
+            )
+        info = {
+            "work_id": work_id,
+            "targets": len(targets),
+            "replies_collected": len(upserted_ids),
+            "reply_gap": bool(reply_gap),
+        }
+        logger.info("comment_replies_sync.done", extra={"event": "comment_replies_sync_done", **info})
+        return HandlerResult(
+            items_count=len(upserted_ids),
+            adapter=adapter_name,
+            http_status=200,
+            request_info={"comment_replies_sync": info},
+        )
+    except PermanentJobError as exc:
+        conn.execute(
+            "UPDATE works SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s WHERE id = %s",
+            (str(exc)[:1000], work_id),
+        )
+        raise
+    except CollectorError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        reason = f"comment_replies_sync_failed: {type(exc).__name__}: {exc}"
+        conn.execute(
+            "UPDATE works SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s WHERE id = %s",
+            (reason[:1000], work_id),
+        )
         raise PermanentJobError(reason[:1000]) from None
 
 

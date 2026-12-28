@@ -14,6 +14,7 @@ import {
   listWorkComments,
   listWorks,
   triggerCommentCluster,
+  triggerCommentRepliesSync,
   triggerCommentSync,
   updateCommentQuoteMark,
   type CommentInsights,
@@ -118,6 +119,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const [syncBusy, setSyncBusy] = useState(false);
+  const [repliesBusy, setRepliesBusy] = useState(false);
   const [clusterBusy, setClusterBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -129,6 +131,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   const [qaError, setQaError] = useState<string | null>(null);
 
   const prevSyncRef = useRef<string | null>(null);
+  const prevRepliesRef = useRef<string | null>(null);
   const prevClusterRef = useRef<string | null>(null);
 
   // 深链：/comments?work=<uuid>；嵌入式（fixedWorkId）直接使用传入作品
@@ -215,6 +218,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     setQaError(null);
     setNotice(null);
     prevSyncRef.current = null;
+    prevRepliesRef.current = null;
     prevClusterRef.current = null;
     void loadStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -234,7 +238,13 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   // 采集/聚类进行中：每 2.5s 轮询状态；变为终态时自动刷新列表与洞察
   useEffect(() => {
     if (!status) return;
-    const active = status.status === "pending" || status.status === "running" || status.cluster_status === "pending" || status.cluster_status === "running";
+    const active =
+      status.status === "pending" ||
+      status.status === "running" ||
+      status.replies_sync_status === "pending" ||
+      status.replies_sync_status === "running" ||
+      status.cluster_status === "pending" ||
+      status.cluster_status === "running";
     if (!active || !workId) return;
     const timer = setInterval(() => void loadStatus(), 2500);
     return () => clearInterval(timer);
@@ -243,14 +253,30 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   useEffect(() => {
     if (!status) return;
     const syncTerminal = status.status === "done" || status.status === "failed";
+    const repliesTerminal = status.replies_sync_status === "done" || status.replies_sync_status === "failed";
     const clusterTerminal = status.cluster_status === "done" || status.cluster_status === "failed";
     const syncChanged = prevSyncRef.current !== null && prevSyncRef.current !== status.status && syncTerminal;
+    const repliesChanged =
+      prevRepliesRef.current !== null && prevRepliesRef.current !== status.replies_sync_status && repliesTerminal;
     const clusterChanged = prevClusterRef.current !== null && prevClusterRef.current !== status.cluster_status && clusterTerminal;
     if (syncChanged) {
       setNotice(
         status.status === "done"
           ? { text: `评论采集完成：已入库 ${status.collected_total} 条${status.replies_gap ? "（二级回复端点不可用，已按主评论 + 缺口标注降级）" : ""}。`, tone: "ok" }
           : { text: `评论采集失败：${status.error || "未知原因"}`, tone: "error" },
+      );
+      setReloadTick((tick) => tick + 1);
+    }
+    if (repliesChanged) {
+      setNotice(
+        status.replies_sync_status === "done"
+          ? {
+              text: status.replies_gap
+                ? "二级回复补采完成，但回复端点仍不可用，已保持主评论 + 缺口标注降级。"
+                : "二级回复补采完成，已回填挂载到对应主评论下。",
+              tone: status.replies_gap ? "error" : "ok",
+            }
+          : { text: `二级回复补采失败：${status.replies_sync_error || "回复端点暂不可用"}`, tone: "error" },
       );
       setReloadTick((tick) => tick + 1);
     }
@@ -263,10 +289,12 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
       setReloadTick((tick) => tick + 1);
     }
     prevSyncRef.current = status.status;
+    prevRepliesRef.current = status.replies_sync_status;
     prevClusterRef.current = status.cluster_status;
   }, [status]);
 
   const syncActive = status?.status === "pending" || status?.status === "running";
+  const repliesActive = status?.replies_sync_status === "pending" || status?.replies_sync_status === "running";
   const clusterActive = status?.cluster_status === "pending" || status?.cluster_status === "running";
 
   const handleSync = useCallback(async () => {
@@ -287,6 +315,27 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
       setSyncBusy(false);
     }
   }, [workId, syncBusy, loadStatus]);
+
+  const handleRepliesSync = useCallback(async () => {
+    if (!workId || repliesBusy) return;
+    setRepliesBusy(true);
+    setNotice(null);
+    try {
+      const res = await triggerCommentRepliesSync(workId);
+      prevRepliesRef.current = res.status;
+      setNotice({
+        text: res.already_running
+          ? "二级回复补采任务已在进行中，完成后自动刷新。"
+          : "已提交二级回复补采任务（仅补采回复，不重拉主评论；仍失败则保持缺口标注降级）。",
+        tone: "ok",
+      });
+      await loadStatus();
+    } catch (err) {
+      setNotice({ text: `提交二级回复补采失败：${errorMessage(err)}`, tone: "error" });
+    } finally {
+      setRepliesBusy(false);
+    }
+  }, [workId, repliesBusy, loadStatus]);
 
   const handleCluster = useCallback(async () => {
     if (!workId || clusterBusy) return;
@@ -494,6 +543,17 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
             <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={!workId || syncBusy || syncActive} onClick={() => void handleSync()}>
               {syncActive ? "采集中…" : status?.status === "done" ? "补采评论" : "采集评论"}
             </button>
+            {status && (status.replies_gap || status.replies_sync_status !== "none") ? (
+              <button
+                type="button"
+                className="btn-ghost px-3 py-1.5 text-xs"
+                disabled={!workId || repliesBusy || repliesActive}
+                onClick={() => void handleRepliesSync()}
+                title="仅补采二级回复（1.1.6 专项）：不重拉主评论；回复端点仍不可用时保持缺口标注，不伪造数据"
+              >
+                {repliesActive ? "补采回复中…" : "补采二级回复"}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn-ghost px-3 py-1.5 text-xs"
@@ -516,9 +576,15 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
               聚类：{clusterLabel}
             </span>
             {status.replies_gap ? (
-              <span className="chip bg-amber-50 text-amber-800" title="二级回复采集端点不可用（风控），已按主评论 + 缺口标注降级，未伪造回复数据">
+              <span className="chip bg-amber-50 text-amber-800" title="二级回复采集端点不可用（风控），已按主评论 + 缺口标注降级，未伪造回复数据；端点恢复后可点击「补采二级回复」">
                 二级回复缺口（已降级标注）
               </span>
+            ) : null}
+            {repliesActive ? (
+              <span className="chip bg-amber-50 text-amber-700">二级回复补采中</span>
+            ) : null}
+            {status.replies_sync_status === "failed" && status.replies_sync_error ? (
+              <span className="text-rose-700">回复补采失败：{status.replies_sync_error}</span>
             ) : null}
             {status.collected_at ? <span className="text-[11px] text-ink-3">采集于 {formatDateTime(status.collected_at)}</span> : null}
             {status.status === "failed" && status.error ? <span className="text-rose-700">失败原因：{status.error}</span> : null}

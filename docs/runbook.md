@@ -5,14 +5,14 @@
 ## 1. 快速启动 / 停止 / 状态
 
 ```bash
-# 启动（首次会构建 api/worker/web 镜像；postgres/redis 自动初始化并应用 app/migrations）
+# 启动（首次会构建 api/worker/web 镜像；postgres 自动初始化并应用 app/migrations；无 Redis 服务）
 docker compose up -d --build
 
-# 冒烟确认：5 个容器健康 + API 健康检查
+# 冒烟确认：4 个容器（postgres/api/web healthy + worker running）+ API 健康检查
 docker compose ps
 curl http://127.0.0.1:8100/api/health     # {"status":"ok",...}
 
-# 停止 / 重启（保留数据卷 pgdata / redisdata）
+# 停止 / 重启（保留数据卷 pgdata）
 docker compose stop
 docker compose restart api worker web
 
@@ -21,8 +21,8 @@ docker logs -f tracklens-api
 docker logs -f tracklens-worker
 ```
 
-- 端口约定（全部只绑定 `127.0.0.1`）：Web `3000`、API `8100`、PostgreSQL `5433`、Redis `6380`；采集器（外部）`host.docker.internal:8000`。
-- **端口冲突**：W1 验证栈（`w1/compose`）与产品栈端口相同，**不要同时启动**；先 `cd w1/compose && docker compose down` 再启动产品栈。修改 `.env` 中 `POSTGRES_PORT / REDIS_PORT / API_PORT / WEB_PORT` 可改端口（注意同步 `NEXT_PUBLIC_API_BASE_URL` 与 CORS）。
+- 端口约定（全部只绑定 `127.0.0.1`）：Web `3000`、API `8100`、PostgreSQL `5433`；采集器（外部）`host.docker.internal:8000`。P1-9 已从产品栈彻底摘除 Redis（任务队列/调度/LLM 预算/向量均在 PostgreSQL 内，`/api/health` 只检查数据库）。
+- **端口冲突**：W1 验证栈（`w1/compose`）与产品栈端口相同，**不要同时启动**；先 `cd w1/compose && docker compose down` 再启动产品栈。修改 `.env` 中 `POSTGRES_PORT / API_PORT / WEB_PORT` 可改端口（注意同步 `NEXT_PUBLIC_API_BASE_URL` 与 CORS）。
 - 数据库迁移：api 容器启动时自动执行 `python -m app.migrate`；手动查看状态 `docker exec tracklens-api python -m app.migrate status`；新增迁移文件放 `app/migrations/NNN_name.sql`，切勿修改已应用文件。
 
 ## 2. 配置项（`.env`）
@@ -42,7 +42,7 @@ docker logs -f tracklens-worker
 | `METRICS_*` | 见 `.env.example` | 指标池窗口/最小样本/爆款/起飞阈值；改口径请同时提升 `METRICS_VERSION` 并在作品/指标页重算 |
 | `LOG_LEVEL` / `CORS_ORIGINS` | INFO / `http://127.0.0.1:3000,http://localhost:3000` | 日志级别与跨域来源 |
 
-> `DATABASE_URL` / `REDIS_URL` 由 `docker-compose.yml` 依据 `POSTGRES_*` 拼装注入容器，一般无需手改。密钥只写在本机 `.env`（已 `.gitignore`），不要提交、不要粘贴到群聊或工单。
+> `DATABASE_URL` 由 `docker-compose.yml` 依据 `POSTGRES_*` 拼装注入容器，一般无需手改；运行时不再需要 `REDIS_URL`（P1-9）。密钥只写在本机 `.env`（已 `.gitignore`），不要提交、不要粘贴到群聊或工单。
 
 ## 3. 升级与重建
 
@@ -108,9 +108,9 @@ docker exec tracklens-postgres psql -U tracklens -d postgres -c 'DROP DATABASE t
 | **1. 采集失败 / 账号变 `login_required` / 返回验证码或 `UPSTREAM_RISK_CONTROL`** | 采集器 Cookie 失效、UA 与登录身份不一致、请求过密触发风控（常见 403/502 或验证码页） | `docker logs tracklens-worker` 看错误码；`/accounts` 账号状态 chip；`/jobs` 最近错误与 attempts；采集器控制台日志 | 在采集器控制台（默认 `http://127.0.0.1:8000`）重新导入登录态 Cookie；到账号池点「已重新登录，恢复采集」（`POST /api/accounts/{id}/resume`）；调大 `COLLECTOR_MIN/MAX_INTERVAL_SEC`（建议 6–10s）并降低并发；等待冷却后重试；评论二级回复端点已知 502 时会自动降级为主评论+缺口标注，属预期行为 |
 | **2. AI 功能报 `LLM_NOT_CONFIGURED` / 429 `LLM_BUDGET_EXCEEDED` / 502 `LLM_CALL_FAILED`** | 未配置 `LLM_API_KEY`；当日 token 预算用尽；Key 余额不足/模型名错误/网络超时 | 页面错误信封含 code；检查 `.env` 的 `LLM_API_KEY/LLM_API_BASE/LLM_MODEL`；查询 `SELECT sum(prompt_tokens+completion_tokens) FROM llm_usage WHERE usage_date=(now() AT TIME ZONE 'Asia/Shanghai')::date;`；查看 `llm_usage status='error'` 的 error 列 | 在 `.env` 填/更换 Key 后 `docker compose up -d --force-recreate api worker`；提高 `LLM_DAILY_TOKEN_LIMIT` 或次日重试；拆分/缩短作品文案或调大 `LLM_TIMEOUT_SEC`；未配置 Key 时拆解/簇标注自动降级规则、评论聚类与需求清单仍可用（问答需 LLM） |
 | **3. 转写失败 / worker 卡慢 / 内存不足（Whisper）** | 镜像未安装 faster-whisper（`INSTALL_ANALYSIS=0`，错误信息会提示）；首次模型下载慢或失败；`medium` 模型内存占用高；视频过大或图文无视频流 | 作品详情转写状态与 `works.transcript_error`；`docker logs tracklens-worker`；`docker stats tracklens-worker`；确认 `TRANSCRIPT_MODEL` | 设 `INSTALL_ANALYSIS=1` 重建 api/worker；国内设 `HF_ENDPOINT=https://hf-mirror.com`；默认用 `small + cpu + int8`（内存紧张勿用 `medium`），必要时换 `base`；图文/无 `media_url` 无法转写属预期失败，可忽略；监控 `TRANSCRIPT_MAX_MEDIA_MB` |
-| **4. 端口占用 / 容器起不来 / 页面连不上 API** | W1 栈或本机其它服务占用 3000/8100/5433/6380；Docker 未启动；迁移失败；web 构建期 `NEXT_PUBLIC_API_BASE_URL` 配置错误 | `docker compose ps` 是否 healthy；`docker logs tracklens-api` 看迁移报错；`netstat -ano \| findstr :3000`；浏览器控制台请求地址 | 先停 W1 栈（`cd w1/compose && docker compose down`）或修改 `.env` 端口并同步 `NEXT_PUBLIC_API_BASE_URL`/`CORS_ORIGINS`，再 `docker compose up -d --build web`；迁移失败时修复 SQL 后重跑 `docker exec tracklens-api python -m app.migrate`（已应用文件不可改）；清空损坏数据卷需谨慎（`docker compose down -v` 会删除全部本地数据，先备份） |
+| **4. 端口占用 / 容器起不来 / 页面连不上 API** | W1 栈或本机其它服务占用 3000/8100/5433；Docker 未启动；迁移失败；web 构建期 `NEXT_PUBLIC_API_BASE_URL` 配置错误 | `docker compose ps` 是否 healthy；`docker logs tracklens-api` 看迁移报错；`netstat -ano \| findstr :3000`；浏览器控制台请求地址 | 先停 W1 栈（`cd w1/compose && docker compose down`）或修改 `.env` 端口并同步 `NEXT_PUBLIC_API_BASE_URL`/`CORS_ORIGINS`，再 `docker compose up -d --build web`；迁移失败时修复 SQL 后重跑 `docker exec tracklens-api python -m app.migrate`（已应用文件不可改）；清空损坏数据卷需谨慎（`docker compose down -v` 会删除全部本地数据，先备份） |
 
-**其它排障入口**：`GET /api/health`（DB/Redis 状态与延迟）；`/jobs` 任务中心（失败原因、尝试记录、重试/取消）；`/me` 我的作品判定 `hint`（历史样本不足等）；`logs` 中 `request_id` 可与页面错误提示中的 `request_id` 对齐（日志已脱敏 Cookie/Authorization/Key）。
+**其它排障入口**：`GET /api/health`（仅数据库状态与延迟；Redis 已摘除）；`/jobs` 任务中心（失败原因、尝试记录、重试/取消）；`/me` 我的作品判定 `hint`（历史样本不足等）；`logs` 中 `request_id` 可与页面错误提示中的 `request_id` 对齐（日志已脱敏 Cookie/Authorization/Key）。
 
 ## 8. 验收与自用
 
@@ -121,7 +121,9 @@ cd e2e && npm install && node smoke.mjs
 ```
 
 - 产物：`docs/research/assets/T9-smoke/01…13-*.png` 与 `report.json`（每步结果/耗时/页面错误）；失败时自动截屏 `FAILED-n.png`。
-- 7 天自用记录：`docs/progress/self-use-log.md`（逐日旅程与 PRD §11 周度指标口径）；完成后勾选 `9.1.5`。
+- 7 天自用记录：`docs/progress/self-use-log.md`（逐日旅程与 PRD §11 周度指标口径）；指标可用 `.venv/Scripts/python scripts/self_use_metrics.py` 只读复算（默认连 `127.0.0.1:5433/tracklens`，可用 `DATABASE_URL` 覆盖）；完成后勾选 `9.1.5`。
+- 账号链接解析：主页链接/ID 同步建档；短链或分享口令返回 `202 {"status":"resolving","resolve_id","job_id"}` 由 worker 异步解析，轮询 `GET /api/accounts/resolves/{resolve_id}`。
+- 二级回复补采：`POST /api/works/{work_id}/comments/replies/sync`（仅补采回复，不重拉主评论）；端点仍不可用时保持 `replies_gap=true` 并记录 `replies_sync_error`。
 - 后端测试：`.venv/Scripts/python -m pytest -q`（需本机 PostgreSQL 测试库 `tracklens_test`，默认 `127.0.0.1:5433`，由 conftest 自动重建并迁移）。
 
 ## 9. 扩展指引（维护者）

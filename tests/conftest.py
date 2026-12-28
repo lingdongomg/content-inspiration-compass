@@ -22,7 +22,6 @@ for _key in (
     "LOG_LEVEL",
     "CORS_ORIGINS",
     "DATABASE_URL",
-    "REDIS_URL",
     "COLLECTOR_MIN_INTERVAL_SEC",
     "COLLECTOR_MAX_INTERVAL_SEC",
     "COLLECTOR_BURST_CAPACITY",
@@ -52,7 +51,7 @@ TEST_DB_NAME = "tracklens_test"
 TRUNCATE_SQL = (
     "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts, hot_items, "
     "keyword_subscriptions, inspirations, work_transcripts, work_analyses, llm_usage, topics, my_works, "
-    "my_work_snapshots, activity_logs, comment_clusters, comment_demands, comments, hot_words, groups, tracks, weekly_reports, topic_scripts, my_work_review_slots "
+    "my_work_snapshots, activity_logs, comment_clusters, comment_demands, comments, hot_words, groups, tracks, weekly_reports, topic_scripts, my_work_review_slots, account_resolve_requests "
     "RESTART IDENTITY CASCADE"
 )
 

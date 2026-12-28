@@ -1,7 +1,7 @@
-"""系统健康检查路由（T0-F3）。
+"""系统健康检查路由（T0-F3 + P1-9）。
 
 - /api/health/live：存活探针，永远 200（不检查依赖）
-- /api/health：就绪探针，检查 PostgreSQL 与 Redis；任一失败返回 503 状态文档
+- /api/health：就绪探针，只检查 PostgreSQL（Redis 已从关键路径摘除，不再作为就绪条件）
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.config import Settings
-from app.health import check_database, check_redis
+from app.health import check_database
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -24,11 +24,10 @@ def health_live() -> dict[str, str]:
 
 @router.get("/health")
 def health(request: Request) -> JSONResponse:
-    """就绪探针：数据库与 Redis 均可用时 200，否则 503（返回 checks 详情）。"""
+    """就绪探针：数据库可用时 200，否则 503（返回 checks 详情）。"""
     settings: Settings = request.app.state.settings
     checks = {
         "database": check_database(settings),
-        "redis": check_redis(settings),
     }
     healthy = all(item.get("status") == "ok" for item in checks.values())
     payload = {

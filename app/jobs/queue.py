@@ -12,10 +12,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 JOB_ACCOUNT_SYNC = "account_sync"
+JOB_ACCOUNT_RESOLVE = "account_resolve"
 JOB_WORK_DISCOVER = "work_discover"
 JOB_WORK_DETAIL = "work_detail"
 JOB_WORK_SNAPSHOT = "work_snapshot"
 JOB_COMMENT_SYNC = "comment_sync"
+JOB_COMMENT_REPLIES_SYNC = "comment_replies_sync"
 JOB_COMMENT_CLUSTER = "comment_cluster"
 JOB_HOT_SNAPSHOT = "hot_snapshot"
 JOB_MY_ACCOUNT_SYNC = "my_account_sync"
@@ -33,10 +35,12 @@ JOB_MY_REVIEW_SCAN = "my_review_scan"
 #: job_type -> 允许的 target_type（与 001_baseline.sql + 005–008 迁移的 CHECK 约束一致）
 JOB_TARGET_TYPES: dict[str, str] = {
     JOB_ACCOUNT_SYNC: "account",
+    JOB_ACCOUNT_RESOLVE: "all",
     JOB_WORK_DISCOVER: "account",
     JOB_WORK_DETAIL: "work",
     JOB_WORK_SNAPSHOT: "work",
     JOB_COMMENT_SYNC: "work",
+    JOB_COMMENT_REPLIES_SYNC: "work",
     JOB_COMMENT_CLUSTER: "work",
     JOB_HOT_SNAPSHOT: "hot_board",
     JOB_MY_ACCOUNT_SYNC: "account",
@@ -58,10 +62,12 @@ JOB_PRIORITIES: dict[str, int] = {
     JOB_HOT_SNAPSHOT: 3,
     JOB_HOT_BACKFILL: 4,
     JOB_ACCOUNT_SYNC: 5,
+    JOB_ACCOUNT_RESOLVE: 5,
     JOB_ACCOUNT_SNAPSHOT: 5,
     JOB_WORK_DISCOVER: 5,     # 发现先于详情：新作品尽快进入后续链路
     JOB_WORK_DETAIL: 6,
     JOB_COMMENT_SYNC: 6,
+    JOB_COMMENT_REPLIES_SYNC: 6,
     JOB_COMMENT_CLUSTER: 7,
     JOB_MY_ACCOUNT_SYNC: 5,
     JOB_WORK_SNAPSHOT: 7,

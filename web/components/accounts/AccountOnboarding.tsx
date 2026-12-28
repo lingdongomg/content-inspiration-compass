@@ -13,6 +13,7 @@ import {
   ApiError,
   addAccount,
   getAccountDetail,
+  getAccountResolve,
   getMeBinding,
   rebuildAccount,
   updateAccount,
@@ -405,6 +406,7 @@ export function AccountOnboarding() {
   const [items, setItems] = useState<Record<string, ItemState>>({});
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [resolvingNotice, setResolvingNotice] = useState<string | null>(null);
   const [meBinding, setMeBinding] = useState<MeBinding | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [tagsVersion, setTagsVersion] = useState(0);
@@ -469,6 +471,51 @@ export function AccountOnboarding() {
     return () => window.clearInterval(timer);
   }, [pendingKey, refreshOne]);
 
+  const rememberAccount = useCallback((accountId: string, created: boolean) => {
+    setOrder((prev) => {
+      const next = [accountId, ...prev.filter((value) => value !== accountId)].slice(0, MAX_REMEMBERED);
+      saveRememberedIds(next);
+      return next;
+    });
+    setItems((prev) => ({
+      ...prev,
+      [accountId]: { ...prev[accountId], created },
+    }));
+  }, []);
+
+  const pollResolve = useCallback(
+    async (resolveId: string) => {
+      const maxAttempts = 45;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        try {
+          const state = await getAccountResolve(resolveId);
+          if (state.status === "succeeded" && state.account) {
+            setResolvingNotice(null);
+            rememberAccount(state.account.id, state.created);
+            await refreshOne(state.account.id);
+            setNotice(`链接解析完成，已${state.created ? "创建账号并" : "复用已有账号，已"}开始后台建档。`);
+            return;
+          }
+          if (state.status === "failed") {
+            setResolvingNotice(null);
+            setSubmitError(
+              `链接解析失败：${state.error_message || "请打开链接后粘贴最终主页链接（含 /user/）"}`,
+            );
+            return;
+          }
+        } catch (error) {
+          setResolvingNotice(null);
+          setSubmitError(errorMessage(error));
+          return;
+        }
+      }
+      setResolvingNotice(null);
+      setSubmitError("链接解析仍在后台进行，请稍后刷新页面查看；也可直接粘贴最终主页链接。");
+    },
+    [refreshOne, rememberAccount],
+  );
+
   const submit = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -477,19 +524,18 @@ export function AccountOnboarding() {
       setSubmitError(null);
       try {
         const result = await addAccount(text);
+        if (result.status === "resolving" && result.resolve_id) {
+          setInput("");
+          setResolvingNotice("短链/分享口令已提交后台解析，解析完成后会自动加入列表并开始建档…");
+          setNotice(null);
+          void pollResolve(result.resolve_id);
+          return;
+        }
+        if (!result.account) {
+          throw new Error("账号添加响应缺少账号信息");
+        }
         setInput("");
-        setOrder((prev) => {
-          const next = [result.account.id, ...prev.filter((value) => value !== result.account.id)].slice(
-            0,
-            MAX_REMEMBERED,
-          );
-          saveRememberedIds(next);
-          return next;
-        });
-        setItems((prev) => ({
-          ...prev,
-          [result.account.id]: { ...prev[result.account.id], created: result.created },
-        }));
+        rememberAccount(result.account.id, result.created);
         await refreshOne(result.account.id);
       } catch (error) {
         setSubmitError(errorMessage(error));
@@ -497,7 +543,7 @@ export function AccountOnboarding() {
         setBusy(false);
       }
     },
-    [busy, refreshOne],
+    [busy, refreshOne, rememberAccount, pollResolve],
   );
 
   const handlePaste = (event: ClipboardEvent<HTMLInputElement>) => {
@@ -589,6 +635,14 @@ export function AccountOnboarding() {
             {submitError}
           </div>
         ) : null}
+        {resolvingNotice ? (
+          <div
+            role="status"
+            className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] leading-6 text-amber-800"
+          >
+            {resolvingNotice}
+          </div>
+        ) : null}
         {meBinding?.hint ? (
           <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] leading-6 text-amber-800">
             {meBinding.hint}
@@ -608,7 +662,7 @@ export function AccountOnboarding() {
           </div>
         ) : null}
         <p className="mt-2 text-xs text-ink-3">
-          提示：短链或分享口令会尝试由采集器解析；解析失败时请打开链接后粘贴最终主页链接（含 /user/）。角色改为「已弃用」后不再生成新的定时任务，历史数据保留；「我的账号」同时只保留一个。
+          提示：短链或分享口令会提交后台任务异步解析（不阻塞页面），解析完成后自动加入列表并建档；解析失败时请打开链接后粘贴最终主页链接（含 /user/）。角色改为「已弃用」后不再生成新的定时任务，历史数据保留；「我的账号」支持多账号矩阵切换。
         </p>
       </section>
 
