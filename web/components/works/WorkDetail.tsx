@@ -617,7 +617,7 @@ export function WorkDetailView({ workId }: { workId: string }) {
           <h2 className="text-sm font-semibold text-ink">派生指标</h2>
           <span className="text-[11px] text-ink-3">
             {metricsPending
-              ? "等待指标引擎计算（作品详情或快照写入后自动计算）"
+              ? "指标计算中（作品详情或快照写入后自动计算）"
               : metricsInsufficient
                 ? `同池样本不足 30 条，不输出爆款指数（metric v${detail.metric_version}）`
                 : `口径版本 v${detail.metric_version} · 计算于 ${formatDateTime(detail.metrics_computed_at)}`}

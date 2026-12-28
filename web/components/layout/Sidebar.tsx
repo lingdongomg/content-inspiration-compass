@@ -17,7 +17,7 @@ export function Sidebar() {
       <SidebarNav />
 
       <div className="border-t border-white/10 px-5 py-4">
-        <p className="text-[11px] text-sidebar-muted">P0 开发中 · v0.1.0</p>
+        <p className="text-[11px] text-sidebar-muted">本地工作台 · v0.1.0</p>
         <p className="mt-1 text-[11px] text-sidebar-muted">本地模式 · 数据不出本机</p>
       </div>
     </aside>

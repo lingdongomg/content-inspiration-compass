@@ -146,7 +146,7 @@ function toggled<T>(list: T[], value: T): T[] {
 function MetricBadge({ item }: { item: WorkListItem }) {
   if (item.metrics_state === "pending") {
     return (
-      <span className="chip bg-slate-100 text-slate-600" title="该作品尚未完成指标计算（等待指标引擎）">
+      <span className="chip bg-slate-100 text-slate-600" title="该作品尚未完成指标计算">
         BI 待指标
       </span>
     );

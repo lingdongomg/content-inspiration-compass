@@ -306,7 +306,7 @@ function AccountCard({
         ) : null}
         {detail.status === "login_required" || detail.status === "error" ? (
           <span className="text-xs text-ink-3">
-            登录态异常：请在采集器控制台重新登录后恢复采集（T1-F4）。
+            登录态异常：请在采集器控制台重新登录后恢复采集。
           </span>
         ) : null}
         {updating ? <span className="text-xs text-ink-3">保存中…</span> : null}
@@ -598,11 +598,8 @@ export function AccountOnboarding() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
       <section className="panel p-6">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="chip bg-brand-soft text-brand-strong">模块 T2</span>
-          <span className="chip bg-emerald-50 text-emerald-700">能力规格 account-library</span>
-          <span className="chip bg-slate-100 text-ink-2">入口任务 T2-F1</span>
+          <h2 className="text-xl font-semibold tracking-tight text-ink">账号池 · 添加与自动建档</h2>
         </div>
-        <h2 className="mt-4 text-xl font-semibold tracking-tight text-ink">账号池 · 添加与自动建档</h2>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-ink-2">
           粘贴抖音主页链接、分享口令或 sec_uid（粘贴后自动提交）。系统会创建「待建档」账号并交给后台任务采集资料与最近 10
           条作品，通常数秒完成；建档失败可在卡片上查看原因并重试。
@@ -669,9 +666,9 @@ export function AccountOnboarding() {
       {order.length === 0 ? (
         <EmptyState
           icon="accounts"
-          title="还没有添加账号"
+          title="还没有最近添加的账号"
           description="在上方粘贴一个抖音主页链接或 sec_uid，系统会自动创建账号并完成后台建档，随后展示资料与最近作品。"
-          note="完整账号池列表、标签、分组与批量操作将在 T2-F2–T2-F6 提供。"
+          note="已建档账号可直接在上方「账号池列表」中搜索、筛选和批量操作。"
         />
       ) : (
         <section className="flex flex-col gap-4" aria-live="polite">

@@ -8,12 +8,14 @@ import {
   createGroup,
   deleteGroup,
   getGroup,
+  listAccounts,
   listGroups,
   listTags,
   recomputeAllGroups,
   recomputeGroup,
   removeGroupMember,
   updateGroup,
+  type AccountListItem,
   type GroupDetail,
   type GroupKind,
   type GroupRule,
@@ -343,6 +345,7 @@ function RuleDraftEditor({
 export function GroupsPanel() {
   const [groups, setGroups] = useState<GroupSummary[] | null>(null);
   const [tags, setTags] = useState<TagItem[]>([]);
+  const [accounts, setAccounts] = useState<AccountListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -359,15 +362,21 @@ export function GroupsPanel() {
   const [renameValue, setRenameValue] = useState("");
 
   const loadList = useCallback(async () => {
-    const [groupList, tagList] = await Promise.all([listGroups(), listTags()]);
+    const [groupList, tagList, accountList] = await Promise.all([
+      listGroups(),
+      listTags(),
+      listAccounts({ page_size: 100, sort: "followers", order: "desc" }),
+    ]);
     setGroups(groupList.items);
     setTags(tagList.items);
+    setAccounts(accountList.items);
   }, []);
 
   const loadDetail = useCallback(async (groupId: string) => {
     const next = await getGroup(groupId);
     setDetail(next);
     setRenameValue(next.name);
+    setMemberAccountId("");
     setRuleDraft(next.kind === "smart" ? ruleToDraft(next.rule_json) : null);
   }, []);
 
@@ -536,7 +545,6 @@ export function GroupsPanel() {
     <section className="panel p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="chip bg-brand-soft text-brand-strong">T2-F4</span>
           <h3 className="text-base font-semibold text-ink">账号分组（静态 / 智能）</h3>
         </div>
         <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={busy} onClick={() => void handleRecomputeAll()}>
@@ -681,7 +689,7 @@ export function GroupsPanel() {
             <h4 className="text-sm font-semibold text-ink">
               {detail.name}
               <span className="ml-2 text-xs font-normal text-ink-3">
-                {detail.kind === "smart" ? "智能分组" : "静态分组"} · {detail.id.slice(0, 8)}…
+                {detail.kind === "smart" ? "智能分组" : "静态分组"}
               </span>
             </h4>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -774,7 +782,7 @@ export function GroupsPanel() {
               <p className="mt-2 text-xs text-ink-3">
                 {detail.kind === "smart"
                   ? "当前没有匹配成员；可调整规则后保存重算，或手动加入账号。"
-                  : "暂无成员，可在下方输入账号 ID 手动加入。"}
+                  : "暂无成员，可在下方选择账号加入。"}
               </p>
             ) : (
               <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
@@ -822,22 +830,53 @@ export function GroupsPanel() {
             )}
 
             <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                value={memberAccountId}
-                onChange={(event) => setMemberAccountId(event.target.value)}
-                disabled={busy}
-                placeholder="输入要手动加入的账号 ID（UUID）；账号池列表选择器将在 T2-F6 提供"
-                aria-label="手动加入分组的账号 ID"
-                className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs text-ink outline-none placeholder:font-sans placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand-ring disabled:opacity-60"
-              />
-              <button
-                type="button"
-                className="btn-ghost px-3 py-1.5 text-xs"
-                disabled={busy || !memberAccountId.trim()}
-                onClick={() => void handleAddMember()}
-              >
-                手动加入分组
-              </button>
+              {(() => {
+                const memberIds = new Set(detail.members.map((member) => member.account_id));
+                const availableAccounts = accounts.filter((account) => !memberIds.has(account.id));
+                if (accounts.length === 0) {
+                  return (
+                    <p className="text-xs leading-5 text-ink-3">
+                      账号池暂无账号，请先在上方「添加与自动建档」中添加账号后再加入分组。
+                    </p>
+                  );
+                }
+                if (availableAccounts.length === 0) {
+                  return (
+                    <p className="text-xs leading-5 text-ink-3">
+                      账号池中的账号均已在该分组中，可在上方成员列表中调整或移除。
+                    </p>
+                  );
+                }
+                return (
+                  <>
+                    <select
+                      value={memberAccountId}
+                      onChange={(event) => setMemberAccountId(event.target.value)}
+                      disabled={busy}
+                      aria-label="选择要加入分组的账号"
+                      className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand-ring disabled:opacity-60"
+                    >
+                      <option value="">选择要加入分组的账号…</option>
+                      {availableAccounts.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {(account.nickname || "未命名账号") +
+                            (account.douyin_id ? ` · 抖音号 ${account.douyin_id}` : "") +
+                            ` · ${ROLE_LABELS[account.role] ?? account.role}` +
+                            (account.followers !== null ? ` · 粉丝 ${formatCount(account.followers)}` : "")}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-ghost px-3 py-1.5 text-xs"
+                      disabled={busy || !memberAccountId}
+                      onClick={() => void handleAddMember()}
+                    >
+                      加入分组
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>

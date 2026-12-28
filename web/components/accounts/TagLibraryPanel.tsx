@@ -122,7 +122,6 @@ export function TagLibraryPanel({ onChanged }: { onChanged?: () => void }) {
   return (
     <section className="panel p-6">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="chip bg-brand-soft text-brand-strong">T2-F3</span>
         <h3 className="text-base font-semibold text-ink">标签库管理</h3>
       </div>
       <p className="mt-2 text-sm leading-6 text-ink-2">

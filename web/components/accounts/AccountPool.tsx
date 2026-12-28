@@ -334,7 +334,6 @@ export function AccountPool() {
     <section className="panel mx-auto w-full max-w-5xl p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="chip bg-brand-soft text-brand-strong">T2-F6</span>
           <h2 className="text-lg font-semibold tracking-tight text-ink">账号池列表与批量操作</h2>
         </div>
         <div className="flex items-center gap-2">

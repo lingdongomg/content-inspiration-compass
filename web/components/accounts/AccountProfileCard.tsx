@@ -492,7 +492,7 @@ export function AccountProfileCard({ accountId }: { accountId: string }) {
                   {item.confidence !== null ? `（置信度 ${Math.round(item.confidence * 100)}%）` : ""}
                 </p>
               ))}
-              <p className="text-xs text-ink-3">当前按账号级「内容形式」标签展示；逐作品形式识别将在后续版本细化。</p>
+              <p className="text-xs text-ink-3">当前按账号级「内容形式」标签展示已确认分布；可在账号卡片「标签」区执行 AI 初判或手动设置。</p>
             </div>
           )}
         </div>
