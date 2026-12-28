@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app.collectors.base import ALL_CAPABILITIES, CollectorAdapter
+from app.collectors.collection_gateway import CollectionGatewayBackend
 from app.collectors.douyin_api import DouyinAPIBackend
 from app.collectors.errors import CapabilityNotConfiguredError, CollectorConfigError
 from app.collectors.http import JsonHttpClient, UrllibJsonClient
@@ -26,10 +27,13 @@ from app.collectors.tiktok_downloader import TikTokDownloaderBackend
 
 DEFAULT_ENDPOINTS_PATH = Path(__file__).with_name("endpoints.json")
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+# routing 键 `platform:capability` 里允许出现的非默认平台前缀（抖音走默认 `capability` 路由）
+_ROUTABLE_PLATFORMS = frozenset({"kuaishou", "xiaohongshu"})
 
 # 每种后端类型允许声明能力的上限；None 表示不限制（mock 可用于任意能力子集）
 _BACKEND_TYPE_ALLOWED_CAPABILITIES: dict[str, frozenset[str] | None] = {
     "douyin_api": ALL_CAPABILITIES,
+    "collection_gateway": ALL_CAPABILITIES,
     "tiktok_downloader": TD_SUPPORTED_CAPABILITIES,
     "mock": None,
 }
@@ -120,26 +124,48 @@ class CollectorRegistry:
 
         raw_routing = config.get("routing") or {}
         if not isinstance(raw_routing, Mapping):
-            raise CollectorConfigError("'routing' must be an object mapping capability -> backend name")
+            raise CollectorConfigError("'routing' must be an object mapping capability (or platform:capability) -> backend name")
         routing: dict[str, str] = {}
-        for raw_capability, raw_backend in raw_routing.items():
-            capability = str(raw_capability)
+        for raw_key, raw_backend in raw_routing.items():
+            key = str(raw_key)
+            if ":" in key:
+                platform_part, capability = key.split(":", 1)
+                if not platform_part.strip():
+                    raise CollectorConfigError(
+                        f"routing key '{key}' has an empty platform prefix",
+                        details={"key": key},
+                    )
+                if platform_part not in _ROUTABLE_PLATFORMS:
+                    raise CollectorConfigError(
+                        f"routing key '{key}' references unsupported platform: {platform_part!r}",
+                        details={"key": key, "platform": platform_part, "allowed": sorted(_ROUTABLE_PLATFORMS)},
+                    )
+            else:
+                platform_part = ""
+                capability = key
             if capability not in ALL_CAPABILITIES:
                 raise CollectorConfigError(
                     f"routing references unknown capability: {capability!r}",
-                    details={"capability": capability},
+                    details={"capability": capability, "key": key},
                 )
             if not isinstance(raw_backend, str) or raw_backend not in specs:
                 raise CollectorConfigError(
-                    f"routing for '{capability}' points to unknown backend: {raw_backend!r}",
-                    details={"capability": capability},
+                    f"routing for '{key}' points to unknown backend: {raw_backend!r}",
+                    details={"capability": key},
                 )
+            if platform_part and specs[raw_backend].get("type") == "collection_gateway":
+                backend_platform = str(specs[raw_backend].get("platform") or "").strip().lower()
+                if backend_platform != platform_part:
+                    raise CollectorConfigError(
+                        f"routing key '{key}' platform does not match backend '{raw_backend}' platform '{backend_platform}'",
+                        details={"key": key, "backend": raw_backend},
+                    )
             if capability not in declared[raw_backend]:
                 raise CollectorConfigError(
-                    f"routing for '{capability}' points to backend '{raw_backend}' which does not declare that capability",
+                    f"routing for '{key}' points to backend '{raw_backend}' which does not declare that capability",
                     details={"capability": capability, "backend": raw_backend},
                 )
-            routing[capability] = raw_backend
+            routing[key] = raw_backend
 
         self._specs = specs
         self._declared = declared
@@ -170,17 +196,28 @@ class CollectorRegistry:
     def routing(self) -> dict[str, str]:
         return dict(self._routing)
 
-    def backend_name_for(self, capability: str) -> str:
+    def backend_name_for(self, capability: str, platform: str | None = None) -> str:
+        """按能力路由；提供 platform 时优先匹配 `platform:capability`，未配置则回退默认 `capability`。"""
+        if platform:
+            platform_key = f"{str(platform).strip().lower()}:{capability}"
+            name = self._routing.get(platform_key)
+            if name:
+                return name
         name = self._routing.get(capability)
         if not name:
             raise CapabilityNotConfiguredError(
-                f"capability '{capability}' is not configured in collector routing",
-                details={"capability": capability, "configured": sorted(self._routing)},
+                f"capability '{capability}' is not configured in collector routing"
+                + (f" for platform '{platform}'" if platform else ""),
+                details={
+                    "capability": capability,
+                    "platform": platform,
+                    "configured": sorted(self._routing),
+                },
             )
         return name
 
-    def backend_for(self, capability: str) -> CollectorAdapter:
-        name = self.backend_name_for(capability)
+    def backend_for(self, capability: str, platform: str | None = None) -> CollectorAdapter:
+        name = self.backend_name_for(capability, platform=platform)
         return self.adapter(name)
 
     def adapter(self, backend_name: str) -> CollectorAdapter:
@@ -204,6 +241,23 @@ class CollectorRegistry:
                 timeout_sec=float(spec.get("timeout_sec", 45)),
                 wait_sec=float(spec.get("wait_sec", 30)),
                 platform=str(spec.get("platform") or "douyin"),
+                capabilities=caps,
+                http=self._http,
+            )
+        if backend_type == "collection_gateway":
+            raw_key_env = spec.get("api_key_env")
+            raw_platform = str(spec.get("platform") or "").strip().lower()
+            if raw_platform not in ("kuaishou", "xiaohongshu"):
+                raise CollectorConfigError(
+                    f"backend '{name}' (collection_gateway) requires platform 'kuaishou' or 'xiaohongshu'",
+                    details={"backend": name, "platform": raw_platform},
+                )
+            return CollectionGatewayBackend(
+                name=name,
+                base_url=self._base_url(name, spec),
+                platform=raw_platform,
+                api_key_env=str(raw_key_env) if raw_key_env else None,
+                timeout_sec=float(spec.get("timeout_sec", 45)),
                 capabilities=caps,
                 http=self._http,
             )

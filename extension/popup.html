@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>灵感罗盘 · 一键入库</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>灵感罗盘 · 一键入库</h1>
+    <span id="status" class="status">读取页面中…</span>
+  </header>
+  <main>
+    <label>
+      <span>页面类型</span>
+      <select id="pageType">
+        <option value="work">作品页</option>
+        <option value="comment">评论页</option>
+        <option value="hot_item">热榜条目</option>
+        <option value="hot_word">热词</option>
+        <option value="profile">账号主页</option>
+        <option value="other">其他网页</option>
+      </select>
+    </label>
+    <label>
+      <span>标题</span>
+      <input id="title" type="text" maxlength="2000" placeholder="页面标题" />
+    </label>
+    <label>
+      <span>摘要</span>
+      <textarea id="excerpt" rows="4" maxlength="2000" placeholder="摘录一句最打动你的内容"></textarea>
+    </label>
+    <label>
+      <span>灵感类型</span>
+      <select id="insightType">
+        <option value="topic">选题</option>
+        <option value="hook">开头钩子</option>
+        <option value="structure">结构</option>
+        <option value="golden_line">金句</option>
+        <option value="demand">用户需求</option>
+        <option value="counter_example">反例</option>
+        <option value="other">其他</option>
+      </select>
+    </label>
+    <label>
+      <span>标签（逗号分隔，最多 10 个）</span>
+      <input id="tags" type="text" placeholder="例如：家居, 装修预算" />
+    </label>
+    <label>
+      <span>API 地址</span>
+      <input id="apiBase" type="text" placeholder="http://127.0.0.1:8100" />
+    </label>
+    <div class="meta" id="meta"></div>
+    <div class="actions">
+      <button id="submit" type="button">保存并入库</button>
+      <button id="ping" type="button" class="secondary">测试连接</button>
+    </div>
+    <div id="result" class="result" hidden></div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -204,6 +204,50 @@ def enqueue_metrics_recompute_tick(conn: Any, *, now: datetime | None = None) ->
     )
 
 
+def enqueue_weekly_report_tick(conn: Any, *, now: datetime | None = None) -> str | None:
+    """每周一 08:30 入队上一自然周的周报生成任务（dedupe_key 含周起始日，同周不重复）。"""
+    current = ensure_utc(now)
+    local_today = current.astimezone(ZoneInfo(SCHEDULER_TZ)).date()
+    this_monday = local_today - timedelta(days=local_today.weekday())
+    stat_week = this_monday - timedelta(days=7)
+    return queue.enqueue(
+        conn,
+        job_type=queue.JOB_WEEKLY_REPORT,
+        target_type="all",
+        target_id="*",
+        dedupe_key=f"weekly_report:{stat_week.isoformat()}",
+        priority=queue.JOB_PRIORITIES[queue.JOB_WEEKLY_REPORT],
+        payload={"week_start": stat_week.isoformat(), "auto_push": True},
+        now=current,
+    )
+
+
+def enqueue_my_review_scan_tick(conn: Any, *, now: datetime | None = None) -> str | None:
+    """每日 04:10 入队我的作品复盘占位扫描任务（dedupe_key 含本地日期，同一天不重复）。"""
+    current = ensure_utc(now)
+    local_date = current.astimezone(ZoneInfo(SCHEDULER_TZ)).date().isoformat()
+    return queue.enqueue(
+        conn,
+        job_type=queue.JOB_MY_REVIEW_SCAN,
+        target_type="all",
+        target_id="*",
+        dedupe_key=f"my_review_scan:{local_date}",
+        priority=queue.JOB_PRIORITIES[queue.JOB_MY_REVIEW_SCAN],
+        payload={},
+        now=current,
+    )
+
+
+def _run_my_review_scan_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        job_id = enqueue_my_review_scan_tick(conn)
+    if job_id:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_my_review_scan", "enqueued": 1},
+        )
+
+
 def _run_hot_snapshot_tick(database_url: str) -> None:
     with db.connect(database_url, connect_timeout=5) as conn:
         job_id = enqueue_hot_snapshot_tick(conn)
@@ -221,6 +265,16 @@ def _run_hot_words_tick(database_url: str) -> None:
         logger.info(
             "scheduler.enqueued",
             extra={"event": "scheduler_enqueued", "tick": "tick_hot_words", "enqueued": 1},
+        )
+
+
+def _run_weekly_report_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        job_id = enqueue_weekly_report_tick(conn)
+    if job_id:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_weekly_report", "enqueued": 1},
         )
 
 
@@ -300,6 +354,8 @@ _TICK_SPECS = (
     ("group_recompute", "tick_group_recompute", _run_group_recompute_tick, {"hour": "*/6", "minute": "25"}),
     ("metrics_recompute", "tick_metrics_recompute", _run_metrics_recompute_tick, {"hour": "3", "minute": "40"}),
     ("hot_words_compute", "tick_hot_words", _run_hot_words_tick, {"day_of_week": "mon", "hour": "1", "minute": "30"}),
+    ("weekly_report", "tick_weekly_report", _run_weekly_report_tick, {"day_of_week": "mon", "hour": "8", "minute": "30"}),
+    ("my_review_scan", "tick_my_review_scan", _run_my_review_scan_tick, {"hour": "4", "minute": "10"}),
 )
 
 

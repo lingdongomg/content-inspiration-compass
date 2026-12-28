@@ -91,6 +91,8 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     from app.analysis.handler import work_analysis_handler, work_transcript_handler
     from app.comments.handler import comment_cluster_handler, comment_sync_handler
     from app.groups.handler import group_recompute_handler
+    from app.me.handler import my_review_scan_handler
+    from app.reports.handler import weekly_report_handler
     from app.trends.handler import hot_backfill_handler, hot_snapshot_handler, hot_words_compute_handler
     from app.works.handler import (
         metrics_recompute_handler,
@@ -115,6 +117,8 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     registry.register("work_analysis", work_analysis_handler)
     registry.register("comment_sync", comment_sync_handler)
     registry.register("comment_cluster", comment_cluster_handler)
+    registry.register("weekly_report", weekly_report_handler)
+    registry.register("my_review_scan", my_review_scan_handler)
 
 
 __all__ = [

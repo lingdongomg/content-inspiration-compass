@@ -52,7 +52,7 @@ TEST_DB_NAME = "tracklens_test"
 TRUNCATE_SQL = (
     "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts, hot_items, "
     "keyword_subscriptions, inspirations, work_transcripts, work_analyses, llm_usage, topics, my_works, "
-    "my_work_snapshots, activity_logs, comment_clusters, comment_demands, comments, hot_words, groups, tracks "
+    "my_work_snapshots, activity_logs, comment_clusters, comment_demands, comments, hot_words, groups, tracks, weekly_reports, topic_scripts, my_work_review_slots "
     "RESTART IDENTITY CASCADE"
 )
 
@@ -100,4 +100,5 @@ def conn(test_dsn):
         connection.execute("DELETE FROM tags WHERE kind = 'custom'")
         connection.execute("DELETE FROM groups")
         connection.execute("DELETE FROM tracks")
+        connection.execute("DELETE FROM app_settings WHERE key = 'me.active_account_id'")
         yield connection

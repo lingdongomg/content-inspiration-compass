@@ -12,6 +12,7 @@ from app import __version__
 from app.api import accounts as accounts_api
 from app.api import analysis as analysis_api
 from app.api import comments as comments_api
+from app.api import demands as demands_api
 from app.api import groups as groups_api
 from app.api import health as health_api
 from app.api import hot_words as hot_words_api
@@ -21,6 +22,8 @@ from app.api import jobs as jobs_api
 from app.api import keywords as keywords_api
 from app.api import me as me_api
 from app.api import metrics as metrics_api
+from app.api import plugin as plugin_api
+from app.api import reports as reports_api
 from app.api import tags as tags_api
 from app.api import topics as topics_api
 from app.api import trend_boards as trend_boards_api
@@ -48,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
+        allow_origin_regex=r"^(chrome-extension|moz-extension)://[a-z0-9-]+$",
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
@@ -74,6 +78,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(comments_api.router)
     app.include_router(comments_api.comments_router)
     app.include_router(me_api.router)
+    app.include_router(plugin_api.router)
+    app.include_router(demands_api.router)
+    app.include_router(reports_api.router)
     return app
 
 

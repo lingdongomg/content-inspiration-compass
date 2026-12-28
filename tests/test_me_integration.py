@@ -104,36 +104,51 @@ def test_me_bind_overview_unbind_preserves_history(conn, test_dsn):
     benchmark_ids = {item["id"] for item in client.get("/api/accounts", params={"role": "benchmark", "page_size": 50}).json()["items"]}
     assert account_a not in benchmark_ids and account_b in benchmark_ids
 
-    # 绑定 B → A 自动降为 benchmark，B 为 me（单选约束）
+    # 绑定 B（多账号矩阵）：A、B 均为 me，激活账号为 B；不降级 A
     bind_b = client.post("/api/me/bind", json={"account_id": account_b})
     assert bind_b.status_code == 200 and bind_b.json()["account"]["id"] == account_b
+    assert bind_b.json()["active_account_id"] == account_b
     roles = dict(conn.execute("SELECT id::text, role FROM accounts WHERE id = ANY(%s::uuid[])", ([account_a, account_b],)).fetchall())
-    assert roles == {account_a: "benchmark", account_b: "me"}
+    assert roles == {account_a: "me", account_b: "me"}
+    assert {item["id"] for item in bind_b.json()["accounts"]} == {account_a, account_b}
     # A 的历史作品与对标数据未受影响
     assert conn.execute("SELECT count(*) FROM my_works WHERE account_id = %s", (account_a,)).fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM works WHERE account_id = %s", (account_a,)).fetchone()[0] == 1
+    # 激活账号为 B 时列表只看 B（B 暂无作品）
+    assert client.get("/api/me/works").json()["total"] == 0
+    assert client.get("/api/me/works", params={"account_id": account_a}).json()["total"] == 1
 
-    # 重新绑定 A → 概览统计（作品、来源、基线分布）
-    rebind = client.post("/api/me/bind", json={"account_id": account_a}).json()
+    # 切回 A → 概览统计（作品、来源、基线分布）
+    rebind = client.post("/api/me/switch", json={"account_id": account_a}).json()
     works = rebind["works"]
     assert works["total"] == 1 and works["total_play"] == 1000 and works["total_digg"] == 100
     assert works["sources"]["manual"] == 1 and works["sources"]["import"] == 0
     assert set(works["baselines"].keys()) == {"above", "on_track", "below", "unknown"}
     assert works["baselines"]["unknown"] == 1  # 仅 1 条数据，样本不足
 
-    # 解绑：role 回 benchmark，不删除历史（my_works 保留、概览回到未绑定）
+    # 解绑当前激活账号 A：role 回 benchmark，不删除历史；激活账号自动回退到剩余的 me 账号 B
     unbind = client.post("/api/me/unbind")
     assert unbind.status_code == 200
     assert unbind.json()["unbound_account_id"] == account_a and unbind.json()["works_preserved"] == 1
+    assert unbind.json()["active_account_id"] == account_b
     assert conn.execute("SELECT role FROM accounts WHERE id = %s", (account_a,)).fetchone()[0] == "benchmark"
     assert conn.execute("SELECT count(*) FROM my_works WHERE id = %s", (my_work_id,)).fetchone()[0] == 1
+    assert client.get("/api/me/overview").json()["account"]["id"] == account_b
+
+    # 再解绑 B（唯一剩余 me）→ 概览回到未绑定；已解绑账号的历史作品仍保留
+    unbind_b = client.post("/api/me/unbind", json={"account_id": account_b})
+    assert unbind_b.status_code == 200 and unbind_b.json()["unbound_account_id"] == account_b
+    assert unbind_b.json()["active_account_id"] is None
     assert client.get("/api/me/overview").json()["account"] is None
     assert client.post("/api/me/unbind").json()["unbound_account_id"] is None
+    assert conn.execute("SELECT count(*) FROM my_works WHERE id = %s", (my_work_id,)).fetchone()[0] == 1
 
     # 错误路径
     assert client.post("/api/me/bind", json={"account_id": str(uuid.uuid4())}).status_code == 404
     assert client.post("/api/me/bind", json={"account_id": "not-a-uuid"}).status_code == 404
     assert client.post("/api/me/bind", json={}).status_code == 422
+    assert client.post("/api/me/switch", json={"account_id": account_a}).status_code == 404
+    assert client.post("/api/me/switch", json={"account_id": "bad-uuid"}).status_code == 404
 
 
 # --------------------------------------------------------------------------- T8-F2 导入 / 手动维护 / 标签筛选

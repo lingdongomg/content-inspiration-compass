@@ -152,10 +152,10 @@ def download_media(
     return dest
 
 
-def _adapter_for_work_detail() -> Any:
+def _adapter_for_work_detail(platform: str | None = None) -> Any:
     from app.collectors import get_registry
 
-    return get_registry().backend_for("work_detail")
+    return get_registry().backend_for("work_detail", platform=platform)
 
 
 def _set_status(conn: Any, work_id: str, status: str, error: str | None) -> None:
@@ -214,6 +214,7 @@ def run_work_transcript(
     if row is None:
         raise PermanentJobError(f"work not found: {work_id}")
     platform_work_id = str(row[2])
+    work_platform = str(row[1]) if row[1] else None
     payload = job.payload if isinstance(job.payload, dict) else {}
     force = bool(payload.get("force"))
     settings = settings or get_settings()
@@ -228,7 +229,7 @@ def run_work_transcript(
     adapter_name: str | None = None
     try:
         if adapter is None:
-            adapter = _adapter_for_work_detail()
+            adapter = _adapter_for_work_detail(work_platform)
         adapter_name = getattr(adapter, "name", None)
         detail = adapter.fetch_work(platform_work_id)
         media_url = getattr(detail, "media_url", None)

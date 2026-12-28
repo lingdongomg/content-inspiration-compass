@@ -16,6 +16,7 @@ from app.collectors.base import (
     CollectorAdapter,
 )
 from app.collectors.douyin_api import DouyinAPIBackend
+from app.collectors.collection_gateway import CollectionGatewayBackend
 from app.collectors.errors import (
     CapabilityNotConfiguredError,
     CollectorConfigError,
@@ -50,6 +51,7 @@ __all__ = [
     "CAP_WORKS",
     "CollectorAdapter",
     "DouyinAPIBackend",
+    "CollectionGatewayBackend",
     "TikTokDownloaderBackend",
     "MockBackend",
     "CollectorRegistry",

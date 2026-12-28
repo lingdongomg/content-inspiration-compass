@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "灵感罗盘 TrackLens · 一键入库",
+  "version": "1.0.0",
+  "description": "把抖音 / 快手 / 小红书网页的标题、摘要、作者与互动数据一键收进灵感罗盘。",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": [
+    "http://127.0.0.1:8100/*",
+    "http://localhost:8100/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "灵感罗盘 · 一键入库",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.douyin.com/*",
+        "https://*.kuaishou.com/*",
+        "https://*.xiaohongshu.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {}
+}

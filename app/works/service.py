@@ -46,10 +46,10 @@ def _parse_target_uuid(raw: Any, *, job_type: str) -> str:
         raise PermanentJobError(f"{job_type} job has invalid target_id: {raw!r}") from None
 
 
-def _adapter_for(capability: str) -> Any:
+def _adapter_for(capability: str, platform: str | None = None) -> Any:
     from app.collectors import get_registry
 
-    return get_registry().backend_for(capability)
+    return get_registry().backend_for(capability, platform=platform)
 
 
 def _check_account_active(conn: Any, account_id: str) -> None:
@@ -126,7 +126,7 @@ def run_work_discover(
         raise PermanentJobError(f"account is not built: {build_status}")
 
     if adapter is None:
-        adapter = _adapter_for("works")
+        adapter = _adapter_for("works", platform)
     adapter_name = getattr(adapter, "name", None)
 
     # 读取已有作品 id 集合，用于增量截断（出现已知作品即停止翻页）
@@ -260,7 +260,7 @@ def run_work_detail(
     work_id = _parse_target_uuid(job.target_id, job_type="work_detail")
     work = _load_work_with_account(conn, work_id)
     if adapter is None:
-        adapter = _adapter_for("work_detail")
+        adapter = _adapter_for("work_detail", work.get("platform"))
     adapter_name = getattr(adapter, "name", None)
 
     detail: WorkDetail = adapter.fetch_work(work["platform_work_id"])
@@ -297,7 +297,7 @@ def run_work_snapshot(
     work_id = _parse_target_uuid(job.target_id, job_type="work_snapshot")
     work = _load_work_with_account(conn, work_id)
     if adapter is None:
-        adapter = _adapter_for("work_detail")
+        adapter = _adapter_for("work_detail", work.get("platform"))
     adapter_name = getattr(adapter, "name", None)
 
     detail: WorkDetail = adapter.fetch_work(work["platform_work_id"])

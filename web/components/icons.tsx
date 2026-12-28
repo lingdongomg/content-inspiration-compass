@@ -7,6 +7,9 @@ export type IconName =
   | "works"
   | "comments"
   | "inspirations"
+  | "calendar"
+  | "demand"
+  | "report"
   | "me"
   | "jobs"
   | "settings"
@@ -98,6 +101,32 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   check: <path d="m5 12.5 4.2 4.2L19 7" />,
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2.5" />
+      <path d="M3 10h18" />
+      <path d="M8 3v4" />
+      <path d="M16 3v4" />
+    </>
+  ),
+  demand: (
+    <>
+      <path d="M4 5.5h16" />
+      <path d="M4 12h10" />
+      <path d="M4 18.5h7" />
+      <circle cx="18" cy="17" r="3" />
+      <path d="M18 15.5v1.5l1 1" />
+    </>
+  ),
+  report: (
+    <>
+      <path d="M6 3h9l4 4v14H6z" />
+      <path d="M15 3v4h4" />
+      <path d="M9 13h6" />
+      <path d="M9 17h6" />
+      <path d="M9 9h2" />
+    </>
+  ),
 };
 
 export function Icon({

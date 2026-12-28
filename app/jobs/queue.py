@@ -27,6 +27,8 @@ JOB_HOT_BACKFILL = "hot_backfill"
 JOB_HOT_WORDS = "hot_words_compute"
 JOB_WORK_TRANSCRIPT = "work_transcript"
 JOB_WORK_ANALYSIS = "work_analysis"
+JOB_WEEKLY_REPORT = "weekly_report"
+JOB_MY_REVIEW_SCAN = "my_review_scan"
 
 #: job_type -> 允许的 target_type（与 001_baseline.sql + 005–008 迁移的 CHECK 约束一致）
 JOB_TARGET_TYPES: dict[str, str] = {
@@ -46,6 +48,8 @@ JOB_TARGET_TYPES: dict[str, str] = {
     JOB_HOT_WORDS: "all",
     JOB_WORK_TRANSCRIPT: "work",
     JOB_WORK_ANALYSIS: "work",
+    JOB_WEEKLY_REPORT: "all",
+    JOB_MY_REVIEW_SCAN: "all",
 }
 JOB_TYPES = frozenset(JOB_TARGET_TYPES)
 
@@ -67,6 +71,8 @@ JOB_PRIORITIES: dict[str, int] = {
     JOB_HOT_WORDS: 8,
     JOB_WORK_TRANSCRIPT: 8,
     JOB_WORK_ANALYSIS: 8,
+    JOB_WEEKLY_REPORT: 8,
+    JOB_MY_REVIEW_SCAN: 8,
 }
 
 BACKOFF_BASE_SEC = 10.0

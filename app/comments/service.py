@@ -116,7 +116,7 @@ def _work_for_comment(conn: Any, work_id: str) -> dict[str, Any] | None:
         SELECT w.id::text, w.platform_work_id, w.title, w.digg, w.viral_index, w.is_viral, w.is_rising,
                w.comment_sync_status, w.comment_sync_error, w.comments_collected_at, w.comment_replies_gap,
                w.comment_cluster_status, w.comment_cluster_error, w.comment_cluster_at,
-               a.platform_uid AS author_uid
+               a.platform_uid AS author_uid, w.platform
         FROM works w JOIN accounts a ON a.id = w.account_id
         WHERE w.id = %s
         """,
@@ -127,7 +127,7 @@ def _work_for_comment(conn: Any, work_id: str) -> dict[str, Any] | None:
     keys = (
         "id", "platform_work_id", "title", "digg", "viral_index", "is_viral", "is_rising",
         "comment_sync_status", "comment_sync_error", "comments_collected_at", "comment_replies_gap",
-        "comment_cluster_status", "comment_cluster_error", "comment_cluster_at", "author_uid",
+        "comment_cluster_status", "comment_cluster_error", "comment_cluster_at", "author_uid", "platform",
     )
     data = dict(zip(keys, row))
     counts = conn.execute(
@@ -374,7 +374,7 @@ def run_comment_sync(
     conn.execute("UPDATE works SET comment_sync_status = 'running', comment_sync_error = NULL WHERE id = %s", (work_id,))
     try:
         if adapter is None:
-            adapter = get_registry().backend_for(CAP_COMMENTS)
+            adapter = get_registry().backend_for(CAP_COMMENTS, platform=work.get("platform"))
         adapter_name = getattr(adapter, "name", None)
         main_limit = max(1, int(settings.comment_main_limit))
         page_size = min(50, main_limit)

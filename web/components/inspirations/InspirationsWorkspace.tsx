@@ -5,6 +5,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { ErrorBlock } from "@/components/ui/AsyncStates";
 import { SourceBadge, type SourceType } from "@/components/ui/SourceBadge";
+import { ScriptPanel } from "@/components/inspirations/ScriptPanel";
 import {
   ApiError,
   batchDeleteInspirations,
@@ -109,6 +110,7 @@ export function InspirationsWorkspace() {
   const [tab, setTab] = useState<"library" | "board">("library");
   const [urlReady, setUrlReady] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [deepLinkTopic, setDeepLinkTopic] = useState<string | null>(null);
 
   // ------------------------------------------------------------------ 灵感库
   const [filters, setFilters] = useState<{ status: InspirationStatus | ""; insight_type: string; source_type: string; q: string }>({
@@ -168,10 +170,12 @@ export function InspirationsWorkspace() {
   const [linkTarget, setLinkTarget] = useState<TopicDetail | null>(null);
   const [linkWorkIds, setLinkWorkIds] = useState<string[]>([]);
 
-  // 深链：?tab=board / ?highlight=<inspiration id>
+  // 深链：?tab=board / ?highlight=<inspiration id> / ?topic=<topic id>
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("tab") === "board") setTab("board");
+    const tp = params.get("topic");
+    if (params.get("tab") === "board" || tp) setTab("board");
+    if (tp) setDeepLinkTopic(tp);
     const hl = params.get("highlight");
     if (hl) setHighlightId(hl);
     setUrlReady(true);
@@ -241,6 +245,12 @@ export function InspirationsWorkspace() {
       setTopicNotice({ text: `加载选题卡失败：${errorMessage(err)}`, tone: "error" });
     }
   }, []);
+
+  // 深链 ?topic=<id>：打开看板后自动加载选题详情
+  useEffect(() => {
+    if (!urlReady || !deepLinkTopic) return;
+    void loadTopicDetail(deepLinkTopic);
+  }, [urlReady, deepLinkTopic, loadTopicDetail]);
 
   // 需要选择我的作品时按需加载
   useEffect(() => {
@@ -1257,6 +1267,9 @@ export function InspirationsWorkspace() {
                   </div>
                 )}
               </div>
+
+              {/* AI 脚本大纲（P1-F5） */}
+              <ScriptPanel topicId={topicDetail.id} />
 
               {/* 审计时间线 */}
               <div>

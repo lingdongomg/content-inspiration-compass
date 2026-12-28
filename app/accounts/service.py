@@ -119,19 +119,28 @@ def _resolve_sec_uid(
 ) -> str:
     if parsed.sec_uid:
         return parsed.sec_uid
+    platform = parsed.platform
     if adapter is None:
         from app.collectors import CAP_PROFILE, get_registry
 
-        adapter = get_registry().backend_for(CAP_PROFILE)
-    resolver = getattr(adapter, "resolve_account_sec_uid", None)
+        adapter = get_registry().backend_for(CAP_PROFILE, platform=platform)
+    resolver = getattr(adapter, "resolve_account_sec_uid", None) or getattr(adapter, "resolve_account_identity", None)
     if not callable(resolver):
-        raise AccountInputError("当前采集器不支持自动解析链接，请粘贴抖音主页链接（含 /user/）或 sec_uid")
-    resolved = resolver(parsed.raw_url or raw_input)
-    if not resolved or not isinstance(resolved, str) or len(resolved) < 24 or not resolved.startswith("MS4wLjABAAAA"):
         raise AccountInputError(
-            "无法从该链接解析出抖音账号：请打开链接后粘贴最终的主页链接（含 /user/）或 sec_uid"
+            f"当前采集器不支持自动解析链接，请粘贴主页链接（含账号路径）或账号 ID（{platform}）"
         )
-    return resolved
+    resolved = resolver(parsed.raw_url or raw_input)
+    if platform == "douyin":
+        if not resolved or not isinstance(resolved, str) or len(resolved) < 24 or not resolved.startswith("MS4wLjABAAAA"):
+            raise AccountInputError(
+                "无法从该链接解析出抖音账号：请打开链接后粘贴最终的主页链接（含 /user/）或 sec_uid"
+            )
+        return resolved
+    if not resolved or not isinstance(resolved, str) or not resolved.strip():
+        raise AccountInputError(
+            f"无法从该链接解析出{platform}账号：请打开链接后粘贴最终的主页链接或账号 ID"
+        )
+    return resolved.strip()
 
 
 def add_account(
@@ -150,6 +159,7 @@ def add_account(
     note_text = note.strip()[:500] if isinstance(note, str) and note.strip() else None
 
     parsed = parse_account_input(raw_input)
+    platform = parsed.platform
     sec_uid = _resolve_sec_uid(conn, parsed, raw_input, adapter=adapter)
 
     if track_id is not None:
@@ -159,8 +169,8 @@ def add_account(
 
     with conn.transaction():
         existing = conn.execute(
-            f"SELECT {_ACCOUNT_COLUMNS} FROM accounts WHERE platform = 'douyin' AND platform_uid = %s FOR UPDATE",
-            (sec_uid,),
+            f"SELECT {_ACCOUNT_COLUMNS} FROM accounts WHERE platform = %s AND platform_uid = %s FOR UPDATE",
+            (platform, sec_uid),
         ).fetchone()
 
         if existing is not None:
@@ -195,10 +205,10 @@ def add_account(
         inserted = conn.execute(
             """
             INSERT INTO accounts (platform, platform_uid, role, status, build_status, note, track_id)
-            VALUES ('douyin', %s, %s, 'active', 'pending', %s, %s)
+            VALUES (%s, %s, %s, 'active', 'pending', %s, %s)
             RETURNING id::text
             """,
-            (sec_uid, role, note_text, track_id),
+            (platform, sec_uid, role, note_text, track_id),
         ).fetchone()
         account_id = str(inserted[0])
         job_id = queue.enqueue(
@@ -451,6 +461,7 @@ def run_account_sync(
     if row is None:
         raise PermanentJobError(f"account not found: {account_id}")
     sec_uid, role, status = str(row[2]), str(row[3]), str(row[4])
+    platform = str(row[1] or "douyin")
     if role == "dropped":
         raise PermanentJobError(f"account is dropped: {account_id}")
     if status != "active":
@@ -459,7 +470,7 @@ def run_account_sync(
     if adapter is None:
         from app.collectors import CAP_PROFILE, get_registry
 
-        adapter = get_registry().backend_for(CAP_PROFILE)
+        adapter = get_registry().backend_for(CAP_PROFILE, platform=platform)
     adapter_name = getattr(adapter, "name", None)
 
     try:

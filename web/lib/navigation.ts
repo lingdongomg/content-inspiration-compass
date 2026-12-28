@@ -149,6 +149,22 @@ export const NAV_SECTIONS: NavSection[] = [
           "评论只对「高价值作品」采集（爆款指数 ≥ 90、起飞榜或手动指定）；T6 上线后可在作品详情里发起第一条评论采集。",
       },
       {
+        key: "demands",
+        href: "/demands",
+        label: "需求榜",
+        icon: "demand",
+        title: "需求榜",
+        description: "跨作品/赛道级评论需求聚合：相似需求簇化、周趋势与一键转灵感",
+        module: "P1 / F3",
+        taskRef: "P1-F3",
+        capability: "demand-aggregation",
+        summary:
+          "把单作品评论区的需求清单汇总成赛道需求榜：相似需求自动合并计数，标注涉及作品与本周趋势，可直接转成灵感卡。",
+        capabilities: ["相似需求簇化聚合", "赛道过滤与时间窗口", "近 8 周需求趋势", "需求簇一键转灵感"],
+        nextStep: "先在评论洞察页对高价值作品完成评论采集与需求聚类，这里会自动汇总成赛道需求榜。",
+        action: { label: "前往评论洞察", href: "/comments" },
+      },
+      {
         key: "inspirations",
         href: "/inspirations",
         label: "灵感选题",
@@ -175,6 +191,37 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     title: "账号与任务",
     items: [
+      {
+        key: "calendar",
+        href: "/calendar",
+        label: "内容日历",
+        icon: "calendar",
+        title: "内容日历",
+        description: "按月/周查看选题排期与发布时间线，支持直接改期",
+        module: "P1 / F6",
+        taskRef: "P1-F6",
+        capability: "content-calendar",
+        summary:
+          "把选题卡的排期（planned_date）与已发布时间放进同一张月历/周日历：拖不开的排期一眼看清，点选题即可改期。",
+        capabilities: ["月/周视图切换", "排期与已发布分桶", "点击选题改期", "跳转选题所在灵感页"],
+        nextStep: "先在灵感选题页给选题卡填上计划日期，回到这里即可看到日历排期。",
+        action: { label: "前往灵感选题", href: "/inspirations" },
+      },
+      {
+        key: "reports",
+        href: "/reports",
+        label: "周报",
+        icon: "report",
+        title: "周报",
+        description: "每周热词、起飞榜、评论需求、选题进展与关键词命中汇总，支持飞书/企业微信推送",
+        module: "P1 / F4",
+        taskRef: "P1-F4",
+        capability: "weekly-report",
+        summary:
+          "把一周的变化收进一份可追溯的周报：热词 Top 10、起飞榜 Top 10、需求榜 Top 10、选题进展与关键词命中，可复制摘要或推送到飞书/企业微信。",
+        capabilities: ["周报生成与幂等持久化", "五段内容汇总与纯文本摘要", "飞书/企业微信 Webhook 推送", "周一 08:30 定时生成与自动推送"],
+        nextStep: "点击「生成上周周报」即可产出第一份周报；如需推送，请配置 REPORT_FEISHU_WEBHOOK / REPORT_WECOM_WEBHOOK 环境变量。",
+      },
       {
         key: "me",
         href: "/me",

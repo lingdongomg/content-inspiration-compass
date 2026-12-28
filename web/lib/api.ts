@@ -1956,6 +1956,7 @@ export interface TopicPatch {
   angle?: string | null;
   audience?: string | null;
   expected_highlight?: string | null;
+  planned_date?: string | null;
   my_work_ids?: string[];
   inspiration_ids?: string[];
 }
@@ -2006,6 +2007,129 @@ export interface MyWorkOption {
 
 export function listMyWorkOptions(): Promise<{ items: MyWorkOption[]; total: number }> {
   return apiFetch("/api/my-works", {}, { timeoutMs: 10_000 });
+}
+
+// --------------------------------------------------------------------------- 内容日历（P1-F6）
+
+export interface TopicCalendarItem {
+  id: string;
+  title: string;
+  status: TopicStatus;
+  status_label: string;
+  angle: string | null;
+  planned_date: string | null;
+  published_at: string | null;
+  my_work_id: string | null;
+  my_work_title: string | null;
+  published_date?: string;
+}
+
+export interface TopicCalendarDay {
+  date: string;
+  weekday: number;
+  weekday_label: string;
+  scheduled: TopicCalendarItem[];
+  published: TopicCalendarItem[];
+}
+
+export interface TopicCalendarResult {
+  range: { start: string; end: string };
+  days: TopicCalendarDay[];
+  totals: {
+    days: number;
+    scheduled: number;
+    published: number;
+    by_status: Record<string, number>;
+  };
+}
+
+export function getTopicCalendar(start?: string, end?: string): Promise<TopicCalendarResult> {
+  const params = new URLSearchParams();
+  if (start) params.set("start", start);
+  if (end) params.set("end", end);
+  const query = params.toString();
+  return apiFetch<TopicCalendarResult>(`/api/topics/calendar${query ? `?${query}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+// --------------------------------------------------------------------------- 赛道需求聚合（P1-F3）
+
+export interface DemandClusterWork {
+  work_id: string;
+  title: string;
+  platform_work_id: string | null;
+  mention_count: number;
+}
+
+export interface DemandSampleComment {
+  comment_id: string;
+  content: string | null;
+  digg_count: number;
+}
+
+export interface DemandWeeklyPoint {
+  week_start: string;
+  mentions: number;
+}
+
+export interface DemandCluster {
+  label: string;
+  demand_type: string;
+  demand_type_label: string;
+  mention_count: number;
+  work_count: number;
+  works: DemandClusterWork[];
+  sample_comment_ids: string[];
+  sample_comments: DemandSampleComment[];
+  weekly_trend: DemandWeeklyPoint[];
+}
+
+export interface DemandAggregateResult {
+  clusters: DemandCluster[];
+  totals: { demands: number; works: number; clusters: number; days: number };
+  generated_at: string;
+  filters: { track_id: string | null; days: number; limit: number; min_mentions: number };
+}
+
+export interface DemandTrendWeek {
+  week_start: string;
+  total: number;
+  by_type: Record<string, number>;
+}
+
+export interface DemandTrendResult {
+  weeks: DemandTrendWeek[];
+  filters: { track_id: string | null; weeks: number };
+  generated_at: string;
+}
+
+export function getDemandAggregate(
+  params: { track_id?: string; days?: number; limit?: number } = {},
+): Promise<DemandAggregateResult> {
+  const query = new URLSearchParams();
+  if (params.track_id) query.set("track_id", params.track_id);
+  if (params.days) query.set("days", String(params.days));
+  if (params.limit) query.set("limit", String(params.limit));
+  const suffix = query.toString();
+  return apiFetch<DemandAggregateResult>(`/api/demands/aggregate${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function getDemandTrend(params: { track_id?: string; weeks?: number } = {}): Promise<DemandTrendResult> {
+  const query = new URLSearchParams();
+  if (params.track_id) query.set("track_id", params.track_id);
+  if (params.weeks) query.set("weeks", String(params.weeks));
+  const suffix = query.toString();
+  return apiFetch<DemandTrendResult>(`/api/demands/trend${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function demandClusterToInspiration(input: {
+  comment_id?: string;
+  demand_text?: string;
+  track_id?: string;
+}): Promise<{ inspiration: InspirationRecord; created: boolean }> {
+  return apiFetch("/api/demands/clusters/to-inspiration", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 // --------------------------------------------------------------------------- 评论区挖掘（T6）
@@ -2310,12 +2434,33 @@ export interface MyOverviewAccount {
   track_id: string | null;
   track_name: string | null;
   last_synced_at: string | null;
+  is_active?: boolean;
+}
+
+export interface MeAccountSummary {
+  id: string;
+  platform: string;
+  platform_uid: string;
+  nickname: string | null;
+  avatar_url: string | null;
+  role: string;
+  status: string;
+  followers: number | null;
+  track_id: string | null;
+  track_name: string | null;
+  last_synced_at: string | null;
+  created_at: string;
+  works_total: number;
+  is_active: boolean;
 }
 
 export interface MyOverview {
   account: MyOverviewAccount | null;
+  active_account_id?: string | null;
+  accounts?: MeAccountSummary[];
   hint: string | null;
   attribution_presets: string[];
+  reviews_summary?: ReviewSummary;
   generated_at: string;
   works: null | {
     total: number;
@@ -2379,16 +2524,33 @@ export interface MyWorkBenchmark {
   generated_at: string;
 }
 
-export function getMyOverview(): Promise<MyOverview> {
-  return apiFetch<MyOverview>("/api/me/overview", {}, { timeoutMs: 10_000 });
+export function getMyOverview(accountId?: string): Promise<MyOverview> {
+  const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+  return apiFetch<MyOverview>(`/api/me/overview${qs}`, {}, { timeoutMs: 10_000 });
 }
 
 export function bindMeAccount(accountId: string): Promise<MyOverview> {
   return apiFetch<MyOverview>("/api/me/bind", { method: "POST", body: JSON.stringify({ account_id: accountId }) });
 }
 
-export function unbindMeAccount(): Promise<{ unbound_account_id: string | null; works_preserved: number; message: string }> {
+export function unbindMeAccount(accountId?: string): Promise<{
+  unbound_account_id: string | null;
+  works_preserved: number;
+  active_account_id: string | null;
+  message: string;
+}> {
+  if (accountId) {
+    return apiFetch("/api/me/unbind", { method: "POST", body: JSON.stringify({ account_id: accountId }) });
+  }
   return apiFetch("/api/me/unbind", { method: "POST" });
+}
+
+export function listMeAccounts(): Promise<{ items: MeAccountSummary[]; total: number; active_account_id: string | null }> {
+  return apiFetch("/api/me/accounts", {}, { timeoutMs: 10_000 });
+}
+
+export function switchMeAccount(accountId: string): Promise<MyOverview> {
+  return apiFetch<MyOverview>("/api/me/switch", { method: "POST", body: JSON.stringify({ account_id: accountId }) });
 }
 
 export interface MyWorkListQuery {
@@ -2502,4 +2664,231 @@ export function recomputeMyBaseline(id: string): Promise<MyWorkBaseline & { work
 
 export function getMyWorkBenchmark(id: string): Promise<MyWorkBenchmark> {
   return apiFetch<MyWorkBenchmark>(`/api/me/works/${encodeURIComponent(id)}/benchmark`, {}, { timeoutMs: 10_000 });
+}
+
+// --------------------------------------------------------------------------- T+3/T+7 复盘计划（P1-F7）
+
+export type ReviewSlotStatus = "pending" | "due" | "filled" | "missed";
+export type ReviewSlotStage = "3d" | "7d";
+
+export interface ReviewSummary {
+  pending: number;
+  due: number;
+  filled: number;
+  missed: number;
+}
+
+export interface ReviewSlotItem {
+  id: number;
+  my_work_id: string;
+  my_work_title: string;
+  publish_time: string | null;
+  stage: ReviewSlotStage;
+  stage_label: string;
+  due_at: string;
+  status: ReviewSlotStatus;
+  status_label: string;
+  engagement: number | null;
+  baseline_median: number | null;
+  baseline_sample_size: number | null;
+  ratio: number | null;
+  verdict: BaselineState | null;
+  verdict_label: string | null;
+  filled_at: string | null;
+  filled_source: string | null;
+  snapshot_id: number | null;
+}
+
+export interface ReviewListResult {
+  account_id: string | null;
+  items: ReviewSlotItem[];
+  summary: ReviewSummary;
+  generated_at: string;
+}
+
+export interface ReviewScanResult {
+  ensured: number;
+  marked_due: number;
+  marked_missed: number;
+  scanned_at: string;
+  reviews_summary: ReviewSummary;
+}
+
+export function getMyReviews(query: { status?: ReviewSlotStatus | ""; stage?: ReviewSlotStage | "" } = {}): Promise<ReviewListResult> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  if (query.stage) params.set("stage", query.stage);
+  const qs = params.toString();
+  return apiFetch<ReviewListResult>(`/api/me/reviews${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function scanMyReviews(): Promise<ReviewScanResult> {
+  return apiFetch<ReviewScanResult>("/api/me/reviews/scan", { method: "POST" }, { timeoutMs: 30_000 });
+}
+
+// --------------------------------------------------------------------------- 周报与推送（P1-F4）
+
+export interface WeeklyReportHotWord {
+  word: string;
+  mentions: number;
+  growth: number | null;
+  is_new: boolean;
+  track_id: string | null;
+}
+
+export interface WeeklyReportRisingWork {
+  work_id: string;
+  rank: number;
+  title: string | null;
+  platform: string;
+  platform_work_id: string | null;
+  account_nickname: string | null;
+  digg: number | null;
+  engagement: number | null;
+  rising_score: number | null;
+  viral_index: number | null;
+}
+
+export interface WeeklyReportDemand {
+  label: string;
+  demand_type: string;
+  demand_type_label: string;
+  mention_count: number;
+  work_count: number;
+}
+
+export interface WeeklyReportPublishedTopic {
+  id: string;
+  title: string;
+  published_at: string | null;
+  my_work_title: string | null;
+}
+
+export interface WeeklyReportTopics {
+  created_count: number;
+  published_count: number;
+  status_counts: Record<string, number>;
+  published: WeeklyReportPublishedTopic[];
+}
+
+export interface WeeklyReportKeywordHit {
+  keyword: string;
+  hits: number;
+}
+
+export interface WeeklyReportPayload {
+  hot_words: WeeklyReportHotWord[];
+  rising_works: WeeklyReportRisingWork[];
+  demands: WeeklyReportDemand[];
+  topics: WeeklyReportTopics;
+  keyword_hits: WeeklyReportKeywordHit[];
+}
+
+export interface WeeklyReportDelivery {
+  at: string;
+  channel: string;
+  status: "sent" | "failed" | "skipped" | string;
+  detail: string;
+}
+
+export interface WeeklyReport {
+  id: string;
+  week_start: string;
+  week_end: string;
+  status: "generated" | "pushed" | string;
+  payload: WeeklyReportPayload;
+  summary: string;
+  deliveries: WeeklyReportDelivery[];
+  created_at: string;
+  updated_at: string;
+  created?: boolean;
+  last_delivery?: WeeklyReportDelivery | null;
+}
+
+export interface WeeklyReportListResult {
+  items: WeeklyReport[];
+  total: number;
+}
+
+export interface WeeklyReportPushResult {
+  week_start: string;
+  week_end: string;
+  results: Array<{ channel: string; status: string; detail: string }>;
+  deliveries: WeeklyReportDelivery[];
+}
+
+export function getWeeklyReports(limit = 52): Promise<WeeklyReportListResult> {
+  return apiFetch<WeeklyReportListResult>(`/api/reports/weekly?limit=${limit}`, {}, { timeoutMs: 10_000 });
+}
+
+export function getWeeklyReport(weekStart: string): Promise<WeeklyReport> {
+  return apiFetch<WeeklyReport>(`/api/reports/weekly/${encodeURIComponent(weekStart)}`, {}, { timeoutMs: 10_000 });
+}
+
+export function generateWeeklyReport(weekStart?: string): Promise<WeeklyReport> {
+  return apiFetch<WeeklyReport>(
+    "/api/reports/weekly/generate",
+    { method: "POST", body: JSON.stringify(weekStart ? { week_start: weekStart } : {}) },
+    { timeoutMs: 60_000 },
+  );
+}
+
+export function pushWeeklyReport(weekStart: string, channels?: Array<"feishu" | "wecom">): Promise<WeeklyReportPushResult> {
+  return apiFetch<WeeklyReportPushResult>(
+    `/api/reports/weekly/${encodeURIComponent(weekStart)}/push`,
+    { method: "POST", body: JSON.stringify(channels ? { channels } : {}) },
+    { timeoutMs: 60_000 },
+  );
+}
+
+// --------------------------------------------------------------------------- AI 脚本大纲（P1-F5）
+
+export interface ScriptOutlineItem {
+  part: string;
+  content: string;
+}
+
+export interface TopicScriptDraft {
+  hooks: string[];
+  outline: ScriptOutlineItem[];
+  script: string;
+  title_variants: string[];
+  shooting_notes: string[];
+}
+
+export interface TopicScript {
+  topic_id: string;
+  status: "none" | "draft" | "edited" | "final" | string;
+  draft: TopicScriptDraft | null;
+  ai_original: TopicScriptDraft | null;
+  requirements: string | null;
+  duration_sec: number | null;
+  model: string | null;
+  prompt_version: string | null;
+  edited_by_user: boolean;
+  generated_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export function getTopicScript(topicId: string): Promise<TopicScript> {
+  return apiFetch<TopicScript>(`/api/topics/${encodeURIComponent(topicId)}/script`, {}, { timeoutMs: 10_000 });
+}
+
+export function generateTopicScript(
+  topicId: string,
+  payload: { requirements?: string; duration_sec?: number | null; confirm?: boolean } = {},
+): Promise<TopicScript> {
+  return apiFetch<TopicScript>(
+    `/api/topics/${encodeURIComponent(topicId)}/script/generate`,
+    { method: "POST", body: JSON.stringify(payload) },
+    { timeoutMs: 90_000 },
+  );
+}
+
+export function saveTopicScript(topicId: string, draft: TopicScriptDraft): Promise<TopicScript> {
+  return apiFetch<TopicScript>(`/api/topics/${encodeURIComponent(topicId)}/script`, {
+    method: "PUT",
+    body: JSON.stringify({ draft }),
+  });
 }

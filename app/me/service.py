@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import math
 import re
 import statistics
@@ -87,29 +88,110 @@ def _parse_uuid(value: Any, *, resource: str = "my_work") -> str:
         raise NotFoundError(f"{resource} not found: {value}") from None
 
 
-def _get_me_account(conn: Any) -> dict[str, Any] | None:
-    row = conn.execute(
-        """
-        SELECT a.id::text, a.platform, a.platform_uid, a.nickname, a.avatar_url, a.douyin_id, a.bio,
-               a.followers, a.following_count, a.total_likes, a.works_count, a.role, a.status, a.source,
-               a.track_id::text, t.name, a.last_synced_at
-        FROM accounts a LEFT JOIN tracks t ON t.id = a.track_id
-        WHERE a.role = 'me' ORDER BY a.created_at ASC LIMIT 1
-        """
-    ).fetchone()
-    if row is None:
-        return None
-    keys = ("id", "platform", "platform_uid", "nickname", "avatar_url", "douyin_id", "bio", "followers",
-            "following_count", "total_likes", "works_count", "role", "status", "source", "track_id", "track_name", "last_synced_at")
-    data = dict(zip(keys, row))
+ACTIVE_ME_SETTING_KEY = "me.active_account_id"
+_ME_ACCOUNT_SELECT = """
+    SELECT a.id::text, a.platform, a.platform_uid, a.nickname, a.avatar_url, a.douyin_id, a.bio,
+           a.followers, a.following_count, a.total_likes, a.works_count, a.role, a.status, a.source,
+           a.track_id::text, t.name, a.last_synced_at, a.created_at
+    FROM accounts a LEFT JOIN tracks t ON t.id = a.track_id
+"""
+_ME_ACCOUNT_KEYS = (
+    "id", "platform", "platform_uid", "nickname", "avatar_url", "douyin_id", "bio", "followers",
+    "following_count", "total_likes", "works_count", "role", "status", "source", "track_id", "track_name",
+    "last_synced_at", "created_at",
+)
+
+
+def _shape_me_account(row: tuple[Any, ...], *, is_active: bool) -> dict[str, Any]:
+    data = dict(zip(_ME_ACCOUNT_KEYS, row))
     data["last_synced_at"] = _iso(data.get("last_synced_at"))
+    data["created_at"] = _iso(data.get("created_at"))
+    data["is_active"] = is_active
     return data
 
 
-def _require_me_account(conn: Any) -> dict[str, Any]:
-    account = _get_me_account(conn)
+def _read_active_me_id(conn: Any) -> str | None:
+    row = conn.execute(
+        "SELECT value #>> '{}' FROM app_settings WHERE key = %s", (ACTIVE_ME_SETTING_KEY,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    try:
+        return str(uuid.UUID(str(row[0])))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _write_active_me_id(conn: Any, account_id: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO app_settings (key, value, updated_at) VALUES (%s, %s::jsonb, now())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+        """,
+        (ACTIVE_ME_SETTING_KEY, json.dumps(str(account_id))),
+    )
+
+
+def _clear_active_me_id(conn: Any) -> None:
+    conn.execute("DELETE FROM app_settings WHERE key = %s", (ACTIVE_ME_SETTING_KEY,))
+
+
+def _active_me_id(conn: Any) -> str | None:
+    """当前激活我的账号 ID：优先 app_settings 指针（须仍为 role=me），否则回退最早创建的 me 账号。"""
+    pointer = _read_active_me_id(conn)
+    if pointer:
+        row = conn.execute("SELECT id::text FROM accounts WHERE id = %s AND role = 'me'", (pointer,)).fetchone()
+        if row is not None:
+            return str(row[0])
+    row = conn.execute(
+        "SELECT id::text FROM accounts WHERE role = 'me' ORDER BY created_at ASC, id ASC LIMIT 1"
+    ).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def _get_me_account(conn: Any, account_id: Any = None) -> dict[str, Any] | None:
+    """取我的账号：显式 account_id 时必须是 role=me；否则取激活账号（失效指针回退最早 me）。"""
+    if account_id is not None:
+        try:
+            normalized = str(uuid.UUID(str(account_id)))
+        except (ValueError, AttributeError, TypeError):
+            return None
+        row = conn.execute(
+            _ME_ACCOUNT_SELECT + " WHERE a.id = %s AND a.role = 'me'", (normalized,)
+        ).fetchone()
+        if row is None:
+            return None
+        return _shape_me_account(row, is_active=(normalized == _active_me_id(conn)))
+    target = _active_me_id(conn)
+    if target is None:
+        return None
+    row = conn.execute(_ME_ACCOUNT_SELECT + " WHERE a.id = %s", (target,)).fetchone()
+    if row is None:
+        return None
+    return _shape_me_account(row, is_active=True)
+
+
+def _require_me_account(conn: Any, account_id: Any = None) -> dict[str, Any]:
+    account = _get_me_account(conn, account_id)
     if account is None:
+        if account_id is not None:
+            raise NotFoundError(f"me account not found: {account_id}")
         raise MeError("尚未设置我的账号：请先将账号池中的某个账号角色设为「我的账号」(me)")
+    return account
+
+
+def _assert_work_access(conn: Any, work: dict[str, Any], account_id: Any = None) -> dict[str, Any]:
+    """校验我的作品归属当前作用域账号（显式 account_id 或激活账号）；不匹配/不存在按 404 处理。"""
+    if account_id is not None:
+        account = _get_me_account(conn, account_id)
+        if account is None:
+            raise NotFoundError(f"me account not found: {account_id}")
+    else:
+        account = _get_me_account(conn)
+        if account is None:
+            raise NotFoundError("my_work not found")
+    if str(work.get("account_id")) != str(account["id"]):
+        raise NotFoundError("my_work not found")
     return account
 
 
@@ -117,35 +199,125 @@ def _require_me_account(conn: Any) -> dict[str, Any]:
 
 
 def bind_me_account(conn: Any, account_id: str) -> dict[str, Any]:
+    """把一个账号设为我的账号（role=me）并激活它；不降级其他已有 me 账号（多账号矩阵）。"""
     normalized = _parse_uuid(account_id, resource="account")
     exists = conn.execute("SELECT 1 FROM accounts WHERE id = %s", (normalized,)).fetchone()
     if exists is None:
         raise NotFoundError(f"account not found: {account_id}")
     with conn.transaction():
-        conn.execute("UPDATE accounts SET role = 'benchmark' WHERE role = 'me' AND id <> %s", (normalized,))
         conn.execute("UPDATE accounts SET role = 'me' WHERE id = %s", (normalized,))
+        _write_active_me_id(conn, normalized)
     return get_overview(conn)  # type: ignore[return-value]
 
 
-def unbind_me_account(conn: Any) -> dict[str, Any]:
-    """解绑：role 改回 benchmark，不删除该账号的 my_works/works 历史。"""
-    row = conn.execute("SELECT id::text FROM accounts WHERE role = 'me' ORDER BY created_at ASC LIMIT 1").fetchone()
-    if row is None:
-        return {"unbound_account_id": None, "works_preserved": 0, "message": "当前没有设置我的账号"}
-    account_id = str(row[0])
+def unbind_me_account(conn: Any, account_id: Any = None) -> dict[str, Any]:
+    """解绑我的账号：role 改回 benchmark，不删除该账号的 my_works/works 历史。
+
+    缺省解绑当前激活账号；若解绑的是激活账号且存在其他 me 账号，自动回退到最早创建的其他 me 账号。
+    """
+    active_before = _active_me_id(conn)
+    if account_id is not None:
+        normalized = _parse_uuid(account_id, resource="account")
+        row = conn.execute("SELECT id::text FROM accounts WHERE id = %s AND role = 'me'", (normalized,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"me account not found: {account_id}")
+        target_id = str(row[0])
+    else:
+        target_id = active_before
+        if target_id is None:
+            return {
+                "unbound_account_id": None,
+                "works_preserved": 0,
+                "active_account_id": None,
+                "message": "当前没有设置我的账号",
+            }
     with conn.transaction():
-        conn.execute("UPDATE accounts SET role = 'benchmark' WHERE id = %s", (account_id,))
-    preserved = int(conn.execute("SELECT count(*) FROM my_works WHERE account_id = %s", (account_id,)).fetchone()[0])
-    return {"unbound_account_id": account_id, "works_preserved": preserved, "message": "已解绑我的账号；历史作品与对标数据均已保留"}
+        conn.execute("UPDATE accounts SET role = 'benchmark' WHERE id = %s", (target_id,))
+        next_active = conn.execute(
+            "SELECT id::text FROM accounts WHERE role = 'me' ORDER BY created_at ASC, id ASC LIMIT 1"
+        ).fetchone()
+        next_active_id = str(next_active[0]) if next_active is not None else None
+        if target_id == active_before:
+            if next_active_id is not None:
+                _write_active_me_id(conn, next_active_id)
+            else:
+                _clear_active_me_id(conn)
+    preserved = int(conn.execute("SELECT count(*) FROM my_works WHERE account_id = %s", (target_id,)).fetchone()[0])
+    return {
+        "unbound_account_id": target_id,
+        "works_preserved": preserved,
+        "active_account_id": _active_me_id(conn),
+        "message": "已解绑我的账号；历史作品与对标数据均已保留",
+    }
 
 
-def get_overview(conn: Any) -> dict[str, Any]:
-    account = _get_me_account(conn)
+def list_me_accounts(conn: Any) -> dict[str, Any]:
+    """全部 role=me 账号（按创建时间升序），标注当前激活账号与作品数。"""
+    active_id = _active_me_id(conn)
+    rows = conn.execute(
+        """
+        SELECT a.id::text, a.platform, a.platform_uid, a.nickname, a.avatar_url, a.role, a.status,
+               a.followers, a.track_id::text, t.name, a.last_synced_at, a.created_at,
+               (SELECT count(*)::int FROM my_works m WHERE m.account_id = a.id) AS works_total
+        FROM accounts a LEFT JOIN tracks t ON t.id = a.track_id
+        WHERE a.role = 'me'
+        ORDER BY a.created_at ASC, a.id ASC
+        """
+    ).fetchall()
+    items = [
+        {
+            "id": row[0],
+            "platform": row[1],
+            "platform_uid": row[2],
+            "nickname": row[3],
+            "avatar_url": row[4],
+            "role": row[5],
+            "status": row[6],
+            "followers": int(row[7]) if row[7] is not None else None,
+            "track_id": row[8],
+            "track_name": row[9],
+            "last_synced_at": _iso(row[10]),
+            "created_at": _iso(row[11]),
+            "works_total": int(row[12] or 0),
+            "is_active": row[0] == active_id,
+        }
+        for row in rows
+    ]
+    return {"items": items, "total": len(items), "active_account_id": active_id}
+
+
+def switch_me_account(conn: Any, account_id: str) -> dict[str, Any]:
+    """切换激活我的账号：目标须存在且 role=me（否则 404），返回切换后的概览。"""
+    try:
+        normalized = str(uuid.UUID(str(account_id)))
+    except (ValueError, AttributeError, TypeError):
+        raise NotFoundError(f"me account not found: {account_id}") from None
+    row = conn.execute("SELECT id::text FROM accounts WHERE id = %s AND role = 'me'", (normalized,)).fetchone()
+    if row is None:
+        raise NotFoundError(f"me account not found: {account_id}")
+    with conn.transaction():
+        _write_active_me_id(conn, normalized)
+    return get_overview(conn)
+
+
+def get_overview(conn: Any, account_id: Any = None) -> dict[str, Any]:
+    if account_id is not None:
+        account = _get_me_account(conn, account_id)
+        if account is None:
+            raise NotFoundError(f"me account not found: {account_id}")
+    else:
+        account = _get_me_account(conn)
+    from app.me import reviews as review_service
+
+    accounts_payload = list_me_accounts(conn)
     if account is None:
         return {
             "account": None,
+            "active_account_id": None,
+            "accounts": accounts_payload["items"],
             "hint": "尚未设置我的账号：请在账号池选择一个账号并设为「我的账号」(me)（或在本页直接选择账号绑定）。",
             "works": None,
+            "reviews_summary": review_service.get_summary(conn, None),
             "generated_at": _now().isoformat(),
         }
     work_row = conn.execute(
@@ -188,8 +360,11 @@ def get_overview(conn: Any) -> dict[str, Any]:
     hint = "还没有我的作品数据：可下载模板导入或手动录入。" if works["total"] == 0 else None
     return {
         "account": account,
+        "active_account_id": accounts_payload["active_account_id"],
+        "accounts": accounts_payload["items"],
         "hint": hint,
         "works": works,
+        "reviews_summary": review_service.get_summary(conn, account["id"]),
         "attribution_presets": list(ATTRIBUTION_PRESETS),
         "generated_at": _now().isoformat(),
     }
@@ -411,9 +586,11 @@ def _canonical_header(header_row: list[str]) -> tuple[dict[str, int], list[dict[
     return canonical, errors
 
 
-def import_my_works(conn: Any, *, filename: str, data: bytes, now: datetime | None = None) -> dict[str, Any]:
+def import_my_works(
+    conn: Any, *, filename: str, data: bytes, now: datetime | None = None, account_id: Any = None
+) -> dict[str, Any]:
     """导入我的作品（CSV/XLSX）：整批校验（行级错误整批拒绝）→ 按 (account, platform_work_id) 幂等 upsert。"""
-    account = _require_me_account(conn)
+    account = _require_me_account(conn, account_id)
     current = now or _now()
     if not data:
         raise import_service.ImportFileError("上传文件为空")
@@ -500,6 +677,16 @@ def import_my_works(conn: Any, *, filename: str, data: bytes, now: datetime | No
                 updated += 1
         ensure_account_works_links(conn, account["id"])
         recompute_account_baselines(conn, account["id"], now=current)
+    touched_ids = [item["platform_work_id"] for _line_no, item in parsed]
+    if touched_ids:
+        from app.me import reviews as review_service
+
+        touched_rows = conn.execute(
+            "SELECT id::text FROM my_works WHERE account_id = %s AND platform_work_id = ANY(%s)",
+            (account["id"], touched_ids),
+        ).fetchall()
+        for (work_row_id,) in touched_rows:
+            review_service.sync_work_slots(conn, str(work_row_id), now=current)
     return {
         "kind": "my_works",
         "total_rows": total_rows,
@@ -563,8 +750,10 @@ def _fetch_my_work(conn: Any, work_id: str) -> dict[str, Any] | None:
     return _shape_my_work(row) if row else None
 
 
-def create_my_work(conn: Any, payload: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
-    account = _require_me_account(conn)
+def create_my_work(
+    conn: Any, payload: dict[str, Any], *, now: datetime | None = None, account_id: Any = None
+) -> dict[str, Any]:
+    account = _require_me_account(conn, account_id)
     current = now or _now()
     raw = {
         "share_url": payload.get("share_url"),
@@ -622,7 +811,10 @@ def create_my_work(conn: Any, payload: dict[str, Any], *, now: datetime | None =
         work_row_id = str(row[0])
         ensure_works_link(conn, work_row_id)
         recompute_account_baselines(conn, account["id"], now=current)
-    detail = get_my_work_detail(conn, work_row_id)
+    from app.me import reviews as review_service
+
+    review_service.sync_work_slots(conn, work_row_id, now=current)
+    detail = get_my_work_detail(conn, work_row_id, account_id=account["id"])
     assert detail is not None
     return detail
 
@@ -633,12 +825,15 @@ _EDITABLE_NUMERIC_TEXT_FIELDS = (
 )
 
 
-def update_my_work(conn: Any, work_id: str, patch: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+def update_my_work(
+    conn: Any, work_id: str, patch: dict[str, Any], *, now: datetime | None = None, account_id: Any = None
+) -> dict[str, Any]:
     current = now or _now()
     normalized = _parse_uuid(work_id)
     exists = conn.execute("SELECT id::text, account_id::text FROM my_works WHERE id = %s", (normalized,)).fetchone()
     if exists is None:
         raise NotFoundError(f"my_work not found: {work_id}")
+    scope_account = _assert_work_access(conn, {"account_id": str(exists[1])}, account_id)
     assignments: list[str] = []
     params: list[Any] = []
     if "title" in patch:
@@ -689,16 +884,20 @@ def update_my_work(conn: Any, work_id: str, patch: dict[str, Any], *, now: datet
         params.extend([current, normalized])
         conn.execute(f"UPDATE my_works SET {', '.join(assignments)} WHERE id = %s", params)
         recompute_account_baselines(conn, account_id, now=current)
-    detail = get_my_work_detail(conn, normalized)
+    from app.me import reviews as review_service
+
+    review_service.sync_work_slots(conn, normalized, now=current)
+    detail = get_my_work_detail(conn, normalized, account_id=scope_account["id"])
     assert detail is not None
     return detail
 
 
-def delete_my_work(conn: Any, work_id: str) -> dict[str, Any]:
+def delete_my_work(conn: Any, work_id: str, *, account_id: Any = None) -> dict[str, Any]:
     normalized = _parse_uuid(work_id)
     row = conn.execute("SELECT account_id::text FROM my_works WHERE id = %s", (normalized,)).fetchone()
     if row is None:
         raise NotFoundError(f"my_work not found: {work_id}")
+    _assert_work_access(conn, {"account_id": str(row[0])}, account_id)
     with conn.transaction():
         conn.execute("DELETE FROM my_works WHERE id = %s", (normalized,))
         recompute_account_baselines(conn, str(row[0]))
@@ -714,6 +913,7 @@ def list_my_works(
     q: str | None = None,
     page: int = 1,
     page_size: int = 20,
+    account_id: Any = None,
 ) -> dict[str, Any]:
     if page < 1 or page_size < 1 or page_size > 100:
         raise MeError("page 需 ≥1，page_size 需在 1–100 之间")
@@ -723,12 +923,13 @@ def list_my_works(
         raise MeError(f"不支持的 source：{source!r}")
     conditions: list[str] = []
     params: list[Any] = []
-    account = _get_me_account(conn)
-    if account is not None:
-        conditions.append("account_id = %s")
-        params.append(account["id"])
-    else:
+    account = _get_me_account(conn, account_id)
+    if account is None:
+        if account_id is not None:
+            raise NotFoundError(f"me account not found: {account_id}")
         return {"items": [], "total": 0, "page": page, "page_size": page_size, "pages": 0, "hint": "尚未设置我的账号"}
+    conditions.append("account_id = %s")
+    params.append(account["id"])
     if attribution_tag:
         conditions.append("%s = ANY(attribution_tags)")
         params.append(attribution_tag.strip())
@@ -899,11 +1100,15 @@ def _persist_baseline(conn: Any, work_id: str, account_id: str, evaluation: dict
     )
 
 
-def recompute_work_baseline(conn: Any, work_id: str) -> dict[str, Any]:
+def recompute_work_baseline(
+    conn: Any, work_id: str, *, account_id: Any = None, check_scope: bool = True
+) -> dict[str, Any]:
     normalized = _parse_uuid(work_id)
     work = _fetch_my_work(conn, normalized)
     if work is None:
         raise NotFoundError(f"my_work not found: {work_id}")
+    if check_scope:
+        _assert_work_access(conn, work, account_id)
     evaluation = evaluate_baseline(conn, work)
     _persist_baseline(conn, normalized, work["account_id"], evaluation)
     return evaluation
@@ -912,16 +1117,19 @@ def recompute_work_baseline(conn: Any, work_id: str) -> dict[str, Any]:
 def recompute_account_baselines(conn: Any, account_id: str, *, now: datetime | None = None) -> int:
     rows = conn.execute("SELECT id::text FROM my_works WHERE account_id = %s", (account_id,)).fetchall()
     for (work_id,) in rows:
-        recompute_work_baseline(conn, str(work_id))
+        recompute_work_baseline(conn, str(work_id), check_scope=False)
     return len(rows)
 
 
-def add_snapshot(conn: Any, work_id: str, payload: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+def add_snapshot(
+    conn: Any, work_id: str, payload: dict[str, Any], *, now: datetime | None = None, account_id: Any = None
+) -> dict[str, Any]:
     current = now or _now()
     normalized = _parse_uuid(work_id)
     work = _fetch_my_work(conn, normalized)
     if work is None:
         raise NotFoundError(f"my_work not found: {work_id}")
+    _assert_work_access(conn, work, account_id)
     stage = str(payload.get("stage") or "manual")
     if stage not in SNAPSHOT_STAGES:
         raise MeError(f"不支持的 stage：{stage!r}（允许：{', '.join(SNAPSHOT_STAGES)}）")
@@ -1000,7 +1208,7 @@ def add_snapshot(conn: Any, work_id: str, payload: dict[str, Any], *, now: datet
                     metrics["follower_gain"], metrics["completion_rate"],
                 ),
             ).fetchone()[0]
-        evaluation = recompute_work_baseline(conn, normalized)
+        evaluation = recompute_work_baseline(conn, normalized, check_scope=False)
     snapshot = {
         "id": int(snapshot_id),
         "my_work_id": normalized,
@@ -1009,6 +1217,9 @@ def add_snapshot(conn: Any, work_id: str, payload: dict[str, Any], *, now: datet
         **metrics,
         "engagement": _engagement_from_counts(metrics),
     }
+    from app.me import reviews as review_service
+
+    review_service.backfill_from_snapshot(conn, normalized, snapshot, now=current)
     return {"snapshot": snapshot, "baseline": evaluation}
 
 
@@ -1034,11 +1245,12 @@ def _state_for_ratio(ratio: float | None) -> str:
     return "on_track"
 
 
-def get_my_work_detail(conn: Any, work_id: str, *, now: datetime | None = None) -> dict[str, Any] | None:
+def get_my_work_detail(conn: Any, work_id: str, *, now: datetime | None = None, account_id: Any = None) -> dict[str, Any] | None:
     normalized = _parse_uuid(work_id)
     work = _fetch_my_work(conn, normalized)
     if work is None:
         return None
+    _assert_work_access(conn, work, account_id)
     # 懒关联 works 行（导入/新建时已关联；旧数据或无 platform id 时幂等补齐）
     work_id_link = work.get("work_id")
     if not work_id_link and work.get("platform_work_id"):
@@ -1112,13 +1324,14 @@ def get_my_work_detail(conn: Any, work_id: str, *, now: datetime | None = None) 
 # --------------------------------------------------------------------------- T8-F3 对标分位对比
 
 
-def get_benchmark(conn: Any, work_id: str, *, now: datetime | None = None) -> dict[str, Any] | None:
+def get_benchmark(conn: Any, work_id: str, *, now: datetime | None = None, account_id: Any = None) -> dict[str, Any] | None:
     """我对标分位对比：同平台、近 90 天、同赛道（我的账号带赛道时）已采作品池；样本 <30 条不给分位。"""
     current = now or _now()
     normalized = _parse_uuid(work_id)
     work = _fetch_my_work(conn, normalized)
     if work is None:
         return None
+    _assert_work_access(conn, work, account_id)
     account_row = conn.execute(
         "SELECT a.id::text, a.followers, a.track_id::text, t.name FROM accounts a LEFT JOIN tracks t ON t.id = a.track_id WHERE a.id = %s",
         (work["account_id"],),
@@ -1232,6 +1445,8 @@ __all__ = [
     "NotFoundError",
     "bind_me_account",
     "unbind_me_account",
+    "list_me_accounts",
+    "switch_me_account",
     "get_overview",
     "template_csv",
     "import_my_works",

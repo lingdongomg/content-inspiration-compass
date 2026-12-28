@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from app import db
 from app.errors import AppError, bad_request, not_found
 from app.exports import tabular_response
+from app.topics import calendar_view
+from app.topics import script as script_service
 from app.topics import service as topic_service
 
 router = APIRouter(prefix="/api/topics", tags=["topics"])
@@ -45,6 +47,16 @@ class TopicTransitionRequest(BaseModel):
     my_work_id: str | None = None
     my_work_ids: list[str] | None = None
     published_at: str | None = None
+
+
+class ScriptGenerateRequest(BaseModel):
+    requirements: Any = None
+    duration_sec: Any = None
+    confirm: bool = False
+
+
+class ScriptSaveRequest(BaseModel):
+    draft: Any = None
 
 
 def _connect(request: Request):
@@ -144,6 +156,20 @@ def export_topics(
     return tabular_response(headers=headers, rows=rows, filename_base="tracklens-topics", fmt=format)
 
 
+@router.get("/calendar")
+def topic_calendar(
+    request: Request,
+    start: str | None = Query(default=None),
+    end: str | None = Query(default=None),
+) -> dict:
+    """内容日历：区间内每天的排期（planned_date）与已发布（published_at 东八区日期）选题，缺省当前自然月。"""
+    with _connect(request) as conn:
+        try:
+            return calendar_view.get_calendar(conn, start, end)
+        except calendar_view.CalendarValidationError as exc:
+            raise bad_request(str(exc)) from None
+
+
 @router.get("/{topic_id}")
 def get_topic(topic_id: str, request: Request) -> dict:
     normalized = _parse_topic_id(topic_id)
@@ -185,6 +211,50 @@ def transition_topic(topic_id: str, payload: TopicTransitionRequest, request: Re
         except (topic_service.TopicValidationError, topic_service.TopicNotFound, topic_service.TopicTransitionError) as exc:
             raise _handle_error(exc) from None
     return {"topic": topic, "warning": warning}
+
+
+def _handle_script_error(exc: script_service.ScriptError) -> AppError:
+    return AppError(exc.code, str(exc), status_code=exc.status_code)
+
+
+@router.get("/{topic_id}/script")
+def get_topic_script(topic_id: str, request: Request) -> dict:
+    """读取选题脚本草稿（无草稿 status='none'；选题不存在 404）。"""
+    with _connect(request) as conn:
+        try:
+            return script_service.get_script(conn, topic_id)
+        except script_service.ScriptError as exc:
+            raise _handle_script_error(exc) from None
+
+
+@router.post("/{topic_id}/script/generate")
+def generate_topic_script(topic_id: str, payload: ScriptGenerateRequest, request: Request) -> dict:
+    """基于选题卡生成 AI 脚本大纲（受 LLM 预算守卫；已编辑草稿需 confirm=true 才覆盖）。"""
+    settings = request.app.state.settings
+    with _connect(request) as conn:
+        try:
+            return script_service.generate_script(
+                conn,
+                topic_id,
+                requirements=payload.requirements,
+                duration_sec=payload.duration_sec,
+                confirm=bool(payload.confirm),
+                settings=settings,
+            )
+        except script_service.ScriptError as exc:
+            raise _handle_script_error(exc) from None
+
+
+@router.put("/{topic_id}/script")
+def save_topic_script(topic_id: str, payload: ScriptSaveRequest, request: Request) -> dict:
+    """保存人工编辑后的脚本草稿（status='edited'、edited_by_user=true，保留 ai_original）。"""
+    if payload.draft is None:
+        raise bad_request("缺少 draft 字段")
+    with _connect(request) as conn:
+        try:
+            return script_service.save_script(conn, topic_id, payload.draft)
+        except script_service.ScriptError as exc:
+            raise _handle_script_error(exc) from None
 
 
 @my_works_router.get("")

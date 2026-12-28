@@ -5,6 +5,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { ErrorBlock } from "@/components/ui/AsyncStates";
 import { CommentsWorkspace } from "@/components/comments/CommentsWorkspace";
+import { ReviewPlanPanel } from "@/components/me/ReviewPlanPanel";
 import {
   ApiError,
   bindMeAccount,
@@ -19,6 +20,7 @@ import {
   listAccounts,
   listMyWorks,
   recomputeMyBaseline,
+  switchMeAccount,
   unbindMeAccount,
   updateMyWork,
   addMyWorkSnapshot,
@@ -310,7 +312,7 @@ export function MyAccountWorkspace() {
       setSelectedId(null);
       setFilters({ attribution_tag: "", baseline_state: "", source: "", q: "" });
       setPage(1);
-      setNotice({ text: `已将「${data.account?.nickname ?? bindAccountId}」设为我的账号（role=me）；原我的账号自动降为 benchmark。`, tone: "ok" });
+      setNotice({ text: `已将「${data.account?.nickname ?? bindAccountId}」设为我的账号（role=me）并切换为当前激活账号；其他我的账号保留。`, tone: "ok" });
       setReloadTick((tick) => tick + 1);
     } catch (err) {
       setNotice({ text: `设置我的账号失败：${errorMessage(err)}`, tone: "error" });
@@ -319,6 +321,31 @@ export function MyAccountWorkspace() {
     }
   }, [bindAccountId, bindBusy]);
 
+  const handleSwitch = useCallback(
+    async (targetId: string) => {
+      if (!targetId || bindBusy || targetId === overview?.account?.id) return;
+      setBindBusy(true);
+      setNotice(null);
+      try {
+        const data = await switchMeAccount(targetId);
+        setOverview(data);
+        setSelectedId(null);
+        setDetail(null);
+        setList(null);
+        setBenchmark(null);
+        setFilters({ attribution_tag: "", baseline_state: "", source: "", q: "" });
+        setPage(1);
+        setNotice({ text: `已切换到「${data.account?.nickname ?? targetId}」，概览、作品列表与复盘计划已刷新。`, tone: "ok" });
+        setReloadTick((tick) => tick + 1);
+      } catch (err) {
+        setNotice({ text: `切换账号失败：${errorMessage(err)}`, tone: "error" });
+      } finally {
+        setBindBusy(false);
+      }
+    },
+    [bindBusy, overview?.account?.id],
+  );
+
   const handleUnbind = useCallback(async () => {
     if (bindBusy) return;
     if (typeof window !== "undefined" && !window.confirm("解绑我的账号只把角色改回 benchmark，不会删除历史作品与对标数据。确认解绑？")) return;
@@ -326,7 +353,10 @@ export function MyAccountWorkspace() {
     setNotice(null);
     try {
       const res = await unbindMeAccount();
-      setNotice({ text: `${res.message}（保留历史作品 ${res.works_preserved} 条）`, tone: "ok" });
+      const fallback = res.active_account_id
+        ? `；当前激活账号已回退为 ${res.active_account_id.slice(0, 8)}…`
+        : "；当前没有其他我的账号，概览回到未绑定状态";
+      setNotice({ text: `${res.message}（保留历史作品 ${res.works_preserved} 条）${fallback}`, tone: "ok" });
       setSelectedId(null);
       setDetail(null);
       setList(null);
@@ -582,7 +612,7 @@ export function MyAccountWorkspace() {
           <div>
             <h2 className="text-base font-semibold text-ink">尚未设置我的账号</h2>
             <p className="mt-1 text-xs leading-6 text-ink-2">
-              {overview.hint}「我的账号」是账号池中角色为 <span className="font-mono">me</span> 的账号（全库仅一个，设置新账号时原 me 自动降为 benchmark）。
+              {overview.hint}「我的账号」是账号池中角色为 <span className="font-mono">me</span> 的账号；支持绑定多个我的账号组成矩阵，当前激活账号记录在设置里，切换账号后概览、作品列表与复盘计划按激活账号隔离。
               解绑或更换不会删除该账号的历史作品与对标数据；其他角色仍可通过角色筛选排除 me 账号。
             </p>
           </div>
@@ -609,6 +639,51 @@ export function MyAccountWorkspace() {
         </section>
       ) : (
         <>
+          {/* 多账号矩阵切换器（P1-F8） */}
+          <section className="panel space-y-2 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-ink">我的账号矩阵</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(overview.accounts ?? []).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={bindBusy || item.is_active}
+                    onClick={() => void handleSwitch(item.id)}
+                    className={clsx(
+                      "chip border border-transparent px-2 py-1 text-xs transition",
+                      item.is_active
+                        ? "bg-brand-soft text-brand-strong"
+                        : "bg-slate-100 text-slate-600 hover:border-line hover:bg-surface-2",
+                    )}
+                    title={`${item.nickname || "未命名账号"} · ${item.works_total} 条作品`}
+                  >
+                    {item.nickname || "未命名账号"}
+                    {item.is_active ? " · 当前" : ""}
+                    <span className="ml-1 text-[10px] opacity-70">{item.works_total} 作品</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
+              <label className="flex min-w-64 flex-col gap-1 text-[11px] text-ink-3">
+                绑定其他账号为我的账号（不降级已有 me 账号）
+                <select value={bindAccountId} onChange={(event) => setBindAccountId(event.target.value)} className={clsx(SELECT_CLS, "max-w-md")}>
+                  {accounts.length === 0 ? <option value="">暂无账号（请先到账号池添加）</option> : null}
+                  {accounts.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {(item.nickname || "未命名账号") + " · " + (item.role ?? "") + " · " + `${item.followers ?? "—"} 粉`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={!bindAccountId || bindBusy} onClick={() => void handleBind()}>
+                {bindBusy ? "处理中…" : "绑定并激活"}
+              </button>
+              <span className="text-[11px] text-ink-3">当前激活：{account.nickname || "未命名账号"}；切换后概览、作品列表与复盘计划按新账号刷新。</span>
+            </div>
+          </section>
+
           {/* 账号资料与概览 */}
           <section className="panel space-y-4 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -662,6 +737,9 @@ export function MyAccountWorkspace() {
               {worksOverview?.total === 0 && overview.hint ? <span className="text-amber-700">{overview.hint}</span> : null}
             </div>
           </section>
+
+          {/* T+3 / T+7 复盘计划 */}
+          <ReviewPlanPanel accountId={account.id} onChanged={() => void loadOverview()} />
 
           {/* 导入 / 新建 / 筛选 */}
           <section className="panel space-y-3 p-4">
