@@ -1,0 +1,12 @@
+{
+  "name": "tracklens-e2e",
+  "private": true,
+  "type": "module",
+  "description": "TrackLens T9 冒烟验收脚本（Playwright 驱动本机 Edge）",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

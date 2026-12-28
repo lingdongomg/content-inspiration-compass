@@ -1,0 +1,94 @@
+{
+  "title": "TrackLens T9-F1 端到端冒烟验收",
+  "started_at": "2026-12-28T12:40:06.251Z",
+  "finished_at": "2026-12-28T12:40:12.471Z",
+  "app_url": "http://127.0.0.1:3000",
+  "api_url": "http://127.0.0.1:8100",
+  "work_id": "e48f4981-e4ce-4a9b-be6f-b7463f01ef70",
+  "comment_work_id": "a96a13c3-4e2a-4c93-870b-2388ecc180db",
+  "published_topic_ok": true,
+  "total": 13,
+  "passed": 13,
+  "failed": 0,
+  "steps": [
+    {
+      "name": "API 健康检查",
+      "status": "passed",
+      "detail": "status=ok；版本 0.1.0；DB ok / Redis ok",
+      "duration_ms": 0
+    },
+    {
+      "name": "首页与 9 个一级导航可达",
+      "status": "passed",
+      "detail": "9 个一级入口可见 · 01-home.png",
+      "duration_ms": 243
+    },
+    {
+      "name": "账号池列表加载",
+      "status": "passed",
+      "detail": "账号表 3 行 · 02-accounts.png",
+      "duration_ms": 264
+    },
+    {
+      "name": "作品库列表",
+      "status": "passed",
+      "detail": "03-works.png",
+      "duration_ms": 477
+    },
+    {
+      "name": "作品详情（指标 / 快照曲线 / 转写与拆解入口）",
+      "status": "passed",
+      "detail": "04-work-detail.png",
+      "duration_ms": 211
+    },
+    {
+      "name": "榜单页三 Tab（自建榜 / 平台热榜 / 赛道热词）",
+      "status": "passed",
+      "detail": "05-trends.png",
+      "duration_ms": 1312
+    },
+    {
+      "name": "评论洞察：评论列表 / 层级 / 导出",
+      "status": "passed",
+      "detail": "9 条已采评论 · 导出 CSV 200（X-Export-Rows=9）· 06-comments-list.png",
+      "duration_ms": 235
+    },
+    {
+      "name": "评论洞察：聚类 / 意图分布 / 需求 / 神评 / 带引用问答（未配置 LLM 失败态）",
+      "status": "passed",
+      "detail": "聚类 2 簇 · 需求 0 条 · 神评 0 条 · 问答结果=llm_not_configured · 07-comments-insights.png",
+      "duration_ms": 356
+    },
+    {
+      "name": "新建灵感卡 → 转选题 → 看板流转（待评估→已排期→脚本中→已发布+关联我的作品）",
+      "status": "passed",
+      "detail": "选题「E2E 冒烟灵感卡：装修预算避坑…」已发布并关联我的作品 · 08-topic-published.png",
+      "duration_ms": 746
+    },
+    {
+      "name": "我的账号概览 + 复盘详情（对标分位 / 时间线 / 标签 / 评论回流）",
+      "status": "passed",
+      "detail": "作品「我的作品 03（爆款复盘）：装修…」复盘：对标分位/时间线/标签/评论回流可见 · 09-me-overview.png + 10-me-review.png",
+      "duration_ms": 451
+    },
+    {
+      "name": "采集任务中心 + 数据导入 Tab",
+      "status": "passed",
+      "detail": "11-jobs-import.png",
+      "duration_ms": 202
+    },
+    {
+      "name": "失败态抽检：不存在的作品详情 404",
+      "status": "passed",
+      "detail": "12-work-not-found.png",
+      "duration_ms": 141
+    },
+    {
+      "name": "失败态抽检：评论洞察无效作品加载失败提示",
+      "status": "passed",
+      "detail": "13-comments-error.png",
+      "duration_ms": 154
+    }
+  ],
+  "page_errors": []
+}
