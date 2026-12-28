@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from datetime import date as date_cls
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import db
 from app.errors import bad_request, not_found
+from app.exports import tabular_response
 from app.jobs import queue
 from app.trends import service as trends_service
 
@@ -36,6 +39,35 @@ def get_hot_boards(
             return trends_service.get_hot_board_overview(conn, board_type=board_type, date=date)
         except trends_service.HotBoardQueryError as exc:
             raise bad_request(str(exc)) from None
+
+
+@router.get("/export")
+def export_hot_boards(
+    request: Request,
+    board_type: str = Query(default="trending"),
+    date: str | None = Query(default=None, description="本地日 YYYY-MM-DD；缺省为今天"),
+    format: Literal["csv", "xlsx"] = Query(default="csv"),
+) -> Response:
+    """按平台热榜看板导出某榜单某日全部已采批次条目（CSV/Excel）。"""
+    with _connect(request) as conn:
+        try:
+            overview = trends_service.get_hot_board_overview(conn, board_type=board_type, date=date)
+            rows: list[list[object]] = []
+            for slot in overview.get("slots", []):
+                if not slot.get("filled"):
+                    continue
+                batch = trends_service.get_hot_board_items(conn, board_type=board_type, snapshot_at=slot["snapshot_at"])
+                if not batch:
+                    continue
+                for item in batch["items"]:
+                    rows.append([
+                        overview["label"], slot["snapshot_at"], item["rank"], item["title"], item["heat"],
+                        item["category"], item["matched_keyword"], item["item_url"],
+                    ])
+        except trends_service.HotBoardQueryError as exc:
+            raise bad_request(str(exc)) from None
+    headers = ["榜单", "批次时间", "排名", "标题", "热度", "分类", "命中关键词", "原文链接"]
+    return tabular_response(headers=headers, rows=rows, filename_base=f"tracklens-hotboard-{overview['date']}", fmt=format)
 
 
 @router.get("/items")

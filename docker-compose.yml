@@ -5,6 +5,7 @@
 name: tracklens
 
 x-app-env: &app-env
+  APP_ENV: ${APP_ENV:-local}
   TZ: ${TZ:-Asia/Shanghai}
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tracklens}:${POSTGRES_PASSWORD:-tracklens_dev_only}@postgres:5432/${POSTGRES_DB:-tracklens}
   REDIS_URL: redis://redis:6379/0
@@ -32,6 +33,9 @@ x-app-env: &app-env
   COMMENT_HIGH_LIKE_THRESHOLD: ${COMMENT_HIGH_LIKE_THRESHOLD:-50}
   COMMENT_DAILY_QUOTA: ${COMMENT_DAILY_QUOTA:-30}
   COMMENT_CLUSTER_MAX_K: ${COMMENT_CLUSTER_MAX_K:-6}
+  COMMENT_TOP_RATIO: ${COMMENT_TOP_RATIO:-0.05}
+  COMMENT_QA_TOP_N: ${COMMENT_QA_TOP_N:-30}
+  COMMENT_QA_SIMILAR_N: ${COMMENT_QA_SIMILAR_N:-8}
   # 指标引擎阈值（T3-F2；默认值与 app/metrics/thresholds.py 一致）
   METRICS_VERSION: ${METRICS_VERSION:-1}
   METRICS_POOL_WINDOW_DAYS: ${METRICS_POOL_WINDOW_DAYS:-90}

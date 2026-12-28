@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.errors import bad_request, not_found
+from app.exports import collect_pages, tabular_response
 from app.inspirations import service as inspiration_service
 
 router = APIRouter(prefix="/api/inspirations", tags=["inspirations"])
@@ -88,6 +89,41 @@ def batch_delete_inspirations(payload: InspirationBatchDeleteRequest, request: R
             return inspiration_service.batch_delete_inspirations(conn, payload.ids)
         except inspiration_service.InspirationValidationError as exc:
             raise bad_request(str(exc)) from None
+
+
+@router.get("/export")
+def export_inspirations(
+    request: Request,
+    status: str | None = Query(default=None),
+    insight_type: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    track_id: str | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    format: Literal["csv", "xlsx"] = Query(default="csv"),
+) -> Response:
+    """按灵感库列表同一组筛选导出 CSV/Excel。"""
+    try:
+        with _connect(request) as conn:
+            items = collect_pages(
+                lambda page: inspiration_service.list_inspirations(
+                    conn, status=status, insight_type=insight_type, tag=tag, track_id=track_id,
+                    source_type=source_type, q=q, page=page, page_size=100,
+                )
+            )
+    except inspiration_service.InspirationValidationError as exc:
+        raise bad_request(str(exc)) from None
+    headers = ["灵感ID", "来源类型", "来源ID", "来源链接", "摘录", "洞察类型", "我的判断", "标签", "赛道ID", "状态", "来源对象标题", "来源对象链接", "创建时间", "更新时间"]
+    rows = [
+        [
+            item["id"], item["source_type"], item["source_id"], item["source_url"], item["excerpt"],
+            item["insight_type"], item["my_judgment"], item["tags"], item["track_id"], item["status"],
+            (item.get("source_resolved") or {}).get("title"), (item.get("source_resolved") or {}).get("href"),
+            item["created_at"], item["updated_at"],
+        ]
+        for item in items
+    ]
+    return tabular_response(headers=headers, rows=rows, filename_base="tracklens-inspirations", fmt=format)
 
 
 @router.get("/{inspiration_id}")

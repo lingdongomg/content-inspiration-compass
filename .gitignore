@@ -39,3 +39,6 @@ w1/scripts/w1_probe_report.json
 # 采集/转写缓存
 tmp/
 media/
+
+# 备份产物（T9-F2，本地保留不入库）
+backups/

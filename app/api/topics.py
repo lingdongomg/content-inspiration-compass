@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from app import db
 from app.errors import AppError, bad_request, not_found
+from app.exports import tabular_response
 from app.topics import service as topic_service
 
 router = APIRouter(prefix="/api/topics", tags=["topics"])
@@ -116,6 +117,31 @@ def create_topic(payload: TopicCreateRequest, request: Request) -> dict:
             )
         except (topic_service.TopicValidationError, topic_service.TopicNotFound) as exc:
             raise _handle_error(exc) from None
+
+
+@router.get("/export")
+def export_topics(
+    request: Request,
+    status: str | None = Query(default=None),
+    format: Literal["csv", "xlsx"] = Query(default="csv"),
+) -> Response:
+    """按选题卡状态筛选导出 CSV/Excel（全部字段 + 灵感/我的作品计数）。"""
+    with _connect(request) as conn:
+        try:
+            result = topic_service.list_topics(conn, status=status, page=1, page_size=5000)
+        except topic_service.TopicValidationError as exc:
+            raise bad_request(str(exc)) from None
+    headers = ["选题ID", "标题候选", "切入角度", "目标人群", "预期亮点", "状态", "计划日期", "发布时间", "灵感卡数", "我的作品数", "参考作品ID", "主关联我的作品ID", "赛道ID", "创建时间", "更新时间"]
+    rows = [
+        [
+            item["id"], item["title_candidates"], item["angle"], item["audience"], item["expected_highlight"],
+            item["status_label"], item["planned_date"], item["published_at"], item.get("inspiration_count", 0),
+            item.get("my_work_count", 0), item["reference_work_ids"], item["my_work_id"], item["track_id"],
+            item["created_at"], item["updated_at"],
+        ]
+        for item in result["items"]
+    ]
+    return tabular_response(headers=headers, rows=rows, filename_base="tracklens-topics", fmt=format)
 
 
 @router.get("/{topic_id}")

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.errors import AppError, bad_request, not_found
+from app.exports import collect_pages, tabular_response
 from app.imports import service as import_service
 from app.me import service as me_service
 
@@ -151,6 +152,40 @@ async def my_works_import(request: Request, file: UploadFile = File(...)) -> dic
             raise AppError(
                 "IMPORT_VALIDATION_FAILED", str(exc), status_code=422, details=exc.to_details()
             ) from None
+
+
+@router.get("/works/export")
+def my_works_export(
+    request: Request,
+    attribution_tag: str | None = Query(default=None, max_length=30),
+    baseline_state: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=100),
+    format: Literal["csv", "xlsx"] = Query(default="csv"),
+) -> Response:
+    """按我的作品列表同一组筛选导出 CSV/Excel（沿用筛选/排序）。"""
+    with _connect(request) as conn:
+        try:
+            items = collect_pages(
+                lambda page: me_service.list_my_works(
+                    conn, attribution_tag=attribution_tag, baseline_state=baseline_state, source=source, q=q,
+                    page=page, page_size=100,
+                )
+            )
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+    headers = ["我的作品ID", "平台作品ID", "标题", "发布时间", "时长(秒)", "播放量", "点赞", "评论", "收藏", "分享", "涨粉", "完播率", "平均播放时长", "2秒跳出率", "互动量E", "来源", "归因标签", "超预期判定", "基线比值", "关联worksID", "创建时间", "更新时间"]
+    rows = [
+        [
+            item["id"], item["platform_work_id"], item["title"], item["publish_time"], item["duration_sec"],
+            item["play_count"], item["digg_count"], item["comment_count"], item["collect_count"], item["share_count"],
+            item["follower_gain"], item["completion_rate"], item["avg_watch_sec"], item["bounce_2s_rate"],
+            item["engagement"], item["source"], item["attribution_tags"], item["baseline_state_label"],
+            item["baseline_ratio"], item["work_id"], item["created_at"], item["updated_at"],
+        ]
+        for item in items
+    ]
+    return tabular_response(headers=headers, rows=rows, filename_base="tracklens-my-works", fmt=format)
 
 
 @router.get("/works/{work_id}")

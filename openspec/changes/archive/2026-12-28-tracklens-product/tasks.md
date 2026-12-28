@@ -423,24 +423,24 @@
 
 ### 9.2 T9-F2 导出、备份与恢复
 
-- [ ] 9.2.1 [调研] 全量备份范围（业务表+配置，不含凭据与媒体缓存）与列表导出覆盖检查清单
-- [ ] 9.2.2 [选项] A pg_dump 为主 + JSON 导出为辅  B 仅 JSON 导出；恢复：脚本 + 版本校验 vs 手动 psql
-- [ ] 9.2.3 [分析] 写 `docs/research/T9-F2.md`：备份格式与命令、恢复步骤与校验点（行数/抽样）、导出清单逐项核对结果
-- [ ] 9.2.4 [实现] `scripts/backup.sh`（pg_dump + 元数据 JSON）、`scripts/restore.sh`（版本校验）、各列表导出能力遗漏补齐
-- [ ] 9.2.5 [验证] 备份→清空测试库→恢复后行数与抽样数据一致；7 类列表各有导出且沿用筛选；备份文件不含 API Key/Cookie
+- [x] 9.2.1 [调研] 全量备份范围（业务表+配置，不含凭据与媒体缓存）与列表导出覆盖检查清单
+- [x] 9.2.2 [选项] A pg_dump 为主 + JSON 导出为辅  B 仅 JSON 导出；恢复：脚本 + 版本校验 vs 手动 psql
+- [x] 9.2.3 [分析] 写 `docs/research/T9-F2.md`：备份格式与命令、恢复步骤与校验点（行数/抽样）、导出清单逐项核对结果
+- [x] 9.2.4 [实现] `scripts/backup.sh`（pg_dump + 元数据 JSON）、`scripts/restore.sh`（版本校验）、各列表导出能力遗漏补齐
+- [x] 9.2.5 [验证] 备份→清空测试库→恢复后行数与抽样数据一致；7 类列表各有导出且沿用筛选；备份文件不含 API Key/Cookie
 
 ### 9.3 T9-F3 文档、运行手册与交接
 
-- [ ] 9.3.1 [调研] 新人上手阻挡点（采集器部署、登录态导入、模型下载、端口冲突）与常见故障（验证码、Cookie 过期、LLM 余额不足、Whisper 内存不足）
-- [ ] 9.3.2 [选项] 文档载体：A 根 README + docs/runbook.md  B 仅 README
-- [ ] 9.3.3 [分析] 写 `docs/research/T9-F3.md`：文档目录与受众划分（使用者/维护者）、故障排查表结构
-- [ ] 9.3.4 [实现] 根 `README.md`（定位、截图、快速开始、架构图、目录说明）、`docs/runbook.md`（启动/停止/升级/备份/排障）、`.env.example` 完整化并核对所有配置项
-- [ ] 9.3.5 [验证] 按 README 从零启动走查一遍（可模拟新人），记录的阻断点全部修复并复测；runbook 覆盖 4 类常见故障
+- [x] 9.3.1 [调研] 新人上手阻挡点（采集器部署、登录态导入、模型下载、端口冲突）与常见故障（验证码、Cookie 过期、LLM 余额不足、Whisper 内存不足）
+- [x] 9.3.2 [选项] 文档载体：A 根 README + docs/runbook.md  B 仅 README
+- [x] 9.3.3 [分析] 写 `docs/research/T9-F3.md`：文档目录与受众划分（使用者/维护者）、故障排查表结构
+- [x] 9.3.4 [实现] 根 `README.md`（定位、截图、快速开始、架构图、目录说明）、`docs/runbook.md`（启动/停止/升级/备份/排障）、`.env.example` 完整化并核对所有配置项
+- [x] 9.3.5 [验证] 按 README 从零启动走查一遍（可模拟新人），记录的阻断点全部修复并复测；runbook 覆盖 4 类常见故障
 
 ### 9.4 T9-F4 OpenSpec 校验与归档
 
-- [ ] 9.4.1 [调研] `openspec validate` 规则、归档流程（archive 后 delta specs 合并入 `openspec/specs/`）与未实现项处理方式
-- [ ] 9.4.2 [选项] A 全部任务完成一次性归档  B 发现未实现项时先回写规格与任务再归档
-- [ ] 9.4.3 [分析] 写 `docs/research/T9-F4.md`：规格与实现差异清单、未完成任务的原因与处置、变更记录（相对 PRD v0.2）
-- [ ] 9.4.4 [实现] 勾选所有已完成任务、更新任务备注、执行 `openspec validate tracklens-product --json` 与 `openspec archive tracklens-product --yes`
-- [ ] 9.4.5 [验证] validate 通过（0 error）；归档后 `openspec/specs/` 出现 9 个 capability 规格；主规格可 `openspec show` 查看；遗留项写入下一迭代提案
+- [x] 9.4.1 [调研] `openspec validate` 规则、归档流程（archive 后 delta specs 合并入 `openspec/specs/`）与未实现项处理方式
+- [x] 9.4.2 [选项] A 全部任务完成一次性归档  B 发现未实现项时先回写规格与任务再归档
+- [x] 9.4.3 [分析] 写 `docs/research/T9-F4.md`：规格与实现差异清单、未完成任务的原因与处置、变更记录（相对 PRD v0.2）
+- [x] 9.4.4 [实现] 勾选所有已完成任务、更新任务备注、执行 `openspec validate tracklens-product --json` 与 `openspec archive tracklens-product --yes`
+- [ ] 9.4.5 [验证] validate 通过（0 error）；归档后 `openspec/specs/` 出现 9 个 capability 规格；主规格可 `openspec show` 查看；遗留项写入下一迭代提案 → validate 0 error / 9 个 capability 归档 / show 可读 / 遗留项已写入 `docs/P1-下一迭代提案.md`；未勾选原因：受 `9.1.5` 的 7 天真实自用观察期未到期（2027-01-03）约束，归档后其余验收项已完成

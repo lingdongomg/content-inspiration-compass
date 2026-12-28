@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import db
 from app.errors import bad_request, not_found
+from app.exports import tabular_response
 from app.jobs import queue
 from app.trends import hot_words
 
@@ -39,6 +42,33 @@ def list_hot_words(
         raise bad_request(str(exc)) from None
     except hot_words.HotWordTrackNotFound:
         raise not_found("track", track) from None
+
+
+@router.get("/export")
+def export_hot_words(
+    request: Request,
+    track: str | None = Query(default=None, description="赛道 ID；缺省为最早创建的赛道"),
+    week: str | None = Query(default=None, description="YYYY-MM-DD（归一化到所在周周一）"),
+    format: Literal["csv", "xlsx"] = Query(default="csv"),
+) -> Response:
+    """导出某赛道某周热词周报（CSV/Excel，含提及/环比/新词/来源/命中关键词/示例作品）。"""
+    try:
+        with _connect(request) as conn:
+            data = hot_words.get_hot_words(conn, track=track, week=week)
+    except hot_words.HotWordQueryError as exc:
+        raise bad_request(str(exc)) from None
+    except hot_words.HotWordTrackNotFound:
+        raise not_found("track", track) from None
+    headers = ["赛道", "周起始", "周结束", "排名", "热词", "提及次数", "上周提及", "环比增长率", "新词", "来源", "命中关键词", "示例作品ID"]
+    rows = [
+        [
+            data.get("track_name") or "", data.get("week_start") or "", data.get("week_end") or "", index, item.get("word"),
+            item.get("mentions"), item.get("prev_mentions"), item.get("growth"), item.get("is_new"), item.get("source"),
+            item.get("matched_keyword"), item.get("sample_work_ids") or [],
+        ]
+        for index, item in enumerate(data.get("items") or [], start=1)
+    ]
+    return tabular_response(headers=headers, rows=rows, filename_base="tracklens-hot-words", fmt=format)
 
 
 @router.post("/recompute", status_code=202)

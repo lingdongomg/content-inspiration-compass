@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.errors import bad_request, not_found
+from app.exports import collect_pages, tabular_response
 from app.inspirations import service as inspiration_service
 from app.metrics.thresholds import MetricThresholds
 from app.works import detail as works_detail
@@ -170,6 +171,69 @@ def work_filter_options(
     )
     with _connect(request) as conn:
         return listing.get_filter_options(conn, filters=filters)
+
+
+@router.get("/export")
+def export_works(
+    request: Request,
+    account: str | None = Query(default=None),
+    group: str | None = Query(default=None),
+    group_match: str = Query(default="any"),
+    tag: str | None = Query(default=None),
+    tag_match: str = Query(default="any"),
+    q: str | None = Query(default=None),
+    publish_from: str | None = Query(default=None),
+    publish_to: str | None = Query(default=None),
+    duration_min: str | None = Query(default=None),
+    duration_max: str | None = Query(default=None),
+    engagement_min: str | None = Query(default=None),
+    engagement_max: str | None = Query(default=None),
+    viral_min: str | None = Query(default=None),
+    viral_max: str | None = Query(default=None),
+    rising_min: str | None = Query(default=None),
+    rising_max: str | None = Query(default=None),
+    is_viral: bool | None = Query(default=None),
+    is_rising: bool | None = Query(default=None),
+    is_low_fan_viral: bool | None = Query(default=None),
+    analysis_status: str | None = Query(default=None),
+    analysis_mark: str | None = Query(default=None),
+    favorite: bool | None = Query(default=None),
+    has_inspiration: bool | None = Query(default=None),
+    work_type: str | None = Query(default=None),
+    sort: str = Query(default="publish_time"),
+    order: str | None = Query(default=None),
+    format: Literal["csv", "xlsx"] = Query(default="csv"),
+) -> Response:
+    """按作品库列表同一组筛选/排序导出 CSV/Excel（最多 5000 行）。"""
+    filters = _parse_filters(
+        account=account, group=group, group_match=group_match, tag=tag, tag_match=tag_match, q=q,
+        publish_from=publish_from, publish_to=publish_to, duration_min=duration_min, duration_max=duration_max,
+        engagement_min=engagement_min, engagement_max=engagement_max, viral_min=viral_min, viral_max=viral_max,
+        rising_min=rising_min, rising_max=rising_max, is_viral=is_viral, is_rising=is_rising,
+        is_low_fan_viral=is_low_fan_viral, analysis_status=analysis_status, analysis_mark=analysis_mark,
+        favorite=favorite, has_inspiration=has_inspiration, work_type=work_type,
+    )
+    with _connect(request) as conn:
+        try:
+            items = collect_pages(
+                lambda page: listing.list_works(conn, filters, sort=sort, order=order, page=page, page_size=100)
+            )
+        except listing.WorkQueryError as exc:
+            raise bad_request(str(exc)) from None
+    headers = ["作品ID", "平台作品ID", "标题", "文案", "作者", "作者粉丝", "发布时间", "时长(秒)", "类型", "点赞", "评论", "收藏", "分享", "播放", "互动量E", "互动率IR", "爆款指数BI", "起飞指数", "爆款", "起飞中", "低粉爆款", "拆解状态", "转写状态", "拆解标记", "来源", "已入灵感", "作品链接"]
+    rows = [
+        [
+            item["id"], item["platform_work_id"], item["title"], item["description"],
+            (item.get("author") or {}).get("nickname"), (item.get("author") or {}).get("followers"),
+            item["publish_time"], item["duration_sec"], item["work_type"], item["digg"], item["comment_count"],
+            item["collect_count"], item["share_count"], item["play_count"], item["engagement"], item["interaction_rate"],
+            item["viral_index"], item["rising_score"], item["is_viral"], item["is_rising"], item["is_low_fan_viral"],
+            item["analysis_status"], item["transcript_status"], item["analysis_mark"], item["source"],
+            item["has_inspiration"], item.get("share_url") or "",
+        ]
+        for item in items
+    ]
+    return tabular_response(headers=headers, rows=rows, filename_base="tracklens-works", fmt=format)
 
 
 @router.get("/{work_id}")

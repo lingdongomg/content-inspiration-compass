@@ -219,8 +219,9 @@ def export_accounts(
     q: str | None = None,
     sort: Literal["created_at", "followers", "last_synced_at", "nickname", "burst_rate_30d"] = "created_at",
     order: Literal["asc", "desc"] | None = None,
+    format: Literal["csv", "xlsx"] = "csv",
 ) -> Response:
-    """按与列表相同的筛选/排序条件导出全部匹配账号（CSV，UTF-8 BOM，含公式注入防护）。"""
+    """按与列表相同的筛选/排序条件导出全部匹配账号（CSV UTF-8 BOM / XLSX，含公式注入防护）。"""
     with _connect(request) as conn:
         try:
             filters = accounts_pool.parse_filters(
@@ -237,11 +238,25 @@ def export_accounts(
         except accounts_pool.PoolValidationError as exc:
             raise bad_request(str(exc)) from None
     content = accounts_pool.accounts_to_csv(items)
+    if format == "xlsx":
+        import csv as _csv
+        import io as _io
+
+        from app.exports import to_xlsx_bytes
+
+        parsed = list(_csv.reader(_io.StringIO(content.lstrip("\ufeff"))))
+        xlsx_bytes = to_xlsx_bytes(parsed[0], parsed[1:])
+        filename = f"tracklens-accounts-{datetime.now().strftime('%Y%m%d-%H%M%S')}.xlsx"
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Export-Rows": str(len(items))},
+        )
     filename = f"tracklens-accounts-{datetime.now().strftime('%Y%m%d-%H%M%S')}.csv"
     return Response(
         content=content.encode("utf-8"),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Export-Rows": str(len(items))},
     )
 
 

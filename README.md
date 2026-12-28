@@ -15,7 +15,7 @@
 | 需求与方案冻结（PRD v0.2） | ✅ 完成 |
 | W1 采集源验证方案 + 本地数据栈 / 25 张表 / 探测脚本 | ✅ 完成（`w1/`） |
 | SDD 规格与任务树（OpenSpec） | ✅ 已就绪（`openspec/`） |
-| P0 产品开发（T0–T9） | 🚧 收尾中：T0 工程底座、T1 采集底座（F1–F6）、T2 账号资产库（F1–F6）、T3 作品库与指标（F1–F5）、T4 榜单（F1–F5）、T5 文案提取与爆款拆解（F1–F4）、T6 评论区挖掘（F1–F6）、T7 灵感与选题（F1–F5）、T8 自有账号复盘（F1–F5）已完成；T9 集成验收与归档：F1 端到端冒烟 **13/13 通过**（7 天自用记录进行中）；F2 导出/备份、F3 文档、F4 归档待做；见任务清单 |
+| P0 产品开发（T0–T9） | ✅ P0 功能与验收完成并归档（OpenSpec 9 capability / 49 Requirements）：T0 工程底座、T1 采集底座、T2 账号资产库、T3 作品库与指标、T4 榜单、T5 文案转写与爆款拆解、T6 评论区挖掘、T7 灵感与选题、T8 自有账号复盘、T9 集成验收（冒烟 13/13、9 类列表导出、备份/恢复校验、runbook、OpenSpec 归档）全部完成；仅 `9.1.5` 7 天真实自用观察期（至 2027-01-03）进行中（`docs/progress/self-use-log.md`），遗留项见 `docs/P1-下一迭代提案.md` |
 
 任务进度、勾选状态以 [`openspec/changes/tracklens-product/tasks.md`](openspec/changes/tracklens-product/tasks.md) 为准。
 
@@ -34,12 +34,14 @@
 | [PRD v0.2](docs/PRD-v0.2-灵感罗盘-同赛道创作情报工作台.md) | 范围冻结版：定位、P0 模块、指标口径、采集方案、待办 |
 | [W1 技术方案](docs/W1-技术方案-采集源验证与数据模型.md) | 采集器部署与探测、25 表数据模型、验收阈值 |
 | [采集器部署与登录态](docs/collector-setup.md) | 自托管采集器 v5：部署、管理员/API Key、Cookie 导入、UA 漂移与限流注意 |
+| [运行手册 Runbook](docs/runbook.md) | 启停/升级/配置/备份恢复/导出/故障排查（验证码风控、LLM 余额与预算、Whisper 内存与依赖、端口冲突、部署更新）/冒烟与自用验收 |
 | [SDD 工作流说明](docs/SDD-工作流说明.md) | OpenSpec 驱动的分层开发规则与固定动作 |
 | [Proposal](openspec/changes/tracklens-product/proposal.md) | 大任务的 Why / What / 9 个能力 / 范围外 |
 | [Design](openspec/changes/tracklens-product/design.md) | 架构、目录、端口、迁移、Adapter、AI 流水线、测试策略 |
 | [Tasks](openspec/changes/tracklens-product/tasks.md) | T0–T9 × 50 功能 × 250 子任务（调研/选项/分析/实现/验证） |
 | [规格增量](openspec/changes/tracklens-product/specs/) | 9 个 capability 的行为契约（Requirement + Scenario） |
-| [进度日志](docs/progress/) | 每日进展与证据 |
+| [进度日志](docs/progress/) | 每日进展与证据（含 [7 天自用记录](docs/progress/self-use-log.md)） |
+| [P1 下一迭代提案](docs/P1-下一迭代提案.md) | 归档遗留项（7 天自用观察期、二级回复专项、真实 LLM/Whisper 评估）与 P1 范围候选 |
 
 ## 规格驱动开发（OpenSpec）
 
@@ -73,6 +75,8 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 > 注意：W1 基础栈（`w1/compose`）与产品栈端口相同，不要同时启动；使用产品栈前先停 W1 栈（`cd w1/compose && docker compose down`）。账号资产库、作品库、榜单、T5 文案转写/爆款拆解、`/jobs` 任务中心与数据导入、T6 评论洞察、T7 灵感与选题、T8 我的账号复盘已可用（本地 Whisper 转写需按 `.env.example` 设置 `INSTALL_ANALYSIS=1` 重建 api/worker 镜像安装 faster-whisper，首次转写会下载模型；T6 二级回复端点若不可用会自动降级为主评论 + 缺口标注）；设置页仍为简化占位，进度以任务清单为准。
 >
 > api 容器启动时会自动执行数据库迁移（`app/migrations/`，SQL-first，记录在 `schema_migrations`）；也可手动执行 `docker exec tracklens-api python -m app.migrate status` 查看迁移状态。
+>
+> 运维速查：`bash scripts/backup.sh` 全量备份（pg_dump + metadata.json + 行数/抽样，自动短暂暂停 api/worker 保证一致）；`bash scripts/restore.sh <备份目录> --db <目标库> --force` 恢复并自动校验行数与抽样；`cd e2e && npm install && node smoke.mjs` 运行端到端冒烟（13 步）。所有列表（账号池/作品库/评论/灵感卡/选题卡/我的作品/平台热榜/赛道热词/自建榜）均支持 CSV/XLSX 导出，详见 [运行手册](docs/runbook.md)。
 
 W1 基础栈（采集器验证期使用）：
 
@@ -83,8 +87,11 @@ cd w1/compose && docker compose up -d
 ## 目录结构
 
 ```
-docs/         需求、方案、调研（docs/research）、进度日志（docs/progress）
-openspec/     OpenSpec 规格源与进行中的 change（tracklens-product）
+docs/         需求、方案、调研（docs/research）、运行手册 runbook.md、进度日志（docs/progress）
+openspec/     OpenSpec 主规格（specs/ 9 个 capability）与归档 change（changes/archive/2026-12-28-tracklens-product）
+scripts/      备份/恢复脚本（backup.sh / restore.sh）
+e2e/          T9-F1 端到端冒烟脚本（smoke.mjs，Playwright-core 驱动本机 Edge）
+backups/      本地备份产物（已 .gitignore，不入库）
 w1/           W1 已交付资产：DDL、基础栈 Compose、采集器探测脚本
 app/          FastAPI 后端（T0 起逐步落地）
 web/          Next.js 前端工作台（T0 起逐步落地）
