@@ -21,7 +21,13 @@ from typing import Any
 from app.accounts import service as accounts_service
 from app.accounts.snapshots import SHANGHAI_TZ, TREND_DAYS, get_follower_trend
 from app.jobs.queue import ensure_utc
-from app.tags.service import BURST_MIN_SAMPLE, burst_tag_for, frequency_tag_for
+from app.metrics.thresholds import (
+    BURST_MIN_SAMPLE,
+    BURST_WINDOW_DAYS,
+    WORK_METRICS_COMPUTED_SQL,
+    WORK_VIRAL_SQL,
+)
+from app.tags.service import burst_tag_for, frequency_tag_for
 
 WORK_TYPE_LABELS = {"video": "视频", "image": "图文", "other": "其他"}
 TOP_WORDS_LIMIT = 15
@@ -72,20 +78,20 @@ def _empty_burst(sample: int, viral: int, rate: float | None) -> dict[str, Any]:
 
 
 def _metrics_30d(conn: Any, account_id: str, current: datetime) -> tuple[int, int, int, Any]:
-    since = current - timedelta(days=30)
+    since = current - timedelta(days=BURST_WINDOW_DAYS)
     row = conn.execute(
-        """
+        f"""
         SELECT
             count(*) FILTER (
                 WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
             ) AS posts_30d,
             count(*) FILTER (
                 WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
-                  AND (viral_index IS NOT NULL OR is_viral)
+                  AND ({WORK_METRICS_COMPUTED_SQL})
             ) AS sample_30d,
             count(*) FILTER (
                 WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
-                  AND (is_viral OR (viral_index IS NOT NULL AND viral_index >= 90))
+                  AND ({WORK_VIRAL_SQL})
             ) AS viral_30d,
             max(publish_time) AS last_publish_at
         FROM works

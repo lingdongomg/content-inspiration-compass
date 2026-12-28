@@ -347,7 +347,13 @@ def test_account_sync_and_work_discover_ticks_only_target_active_non_dropped_acc
         "SELECT target_id::text, priority FROM collection_jobs WHERE job_type = 'work_discover'"
     ).fetchall()
     assert {row[0] for row in rows} == {active, observe}
-    assert all(row[1] == 6 for row in rows)
+    assert all(row[1] == 5 for row in rows)
+
+    # 发现（5）严格先于详情（6）与快照（7），避免新作品被自己的后续任务挤后
+    from app.jobs import queue
+
+    assert queue.JOB_PRIORITIES["work_discover"] < queue.JOB_PRIORITIES["work_detail"]
+    assert queue.JOB_PRIORITIES["work_detail"] <= queue.JOB_PRIORITIES["work_snapshot"]
 
 
 def test_work_snapshot_tick_selects_only_due_works(conn):

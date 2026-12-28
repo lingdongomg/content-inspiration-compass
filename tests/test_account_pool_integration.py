@@ -82,10 +82,8 @@ def _add_works(
     work_ids: list[str] = []
     for i in range(count):
         viral_this = i < viral
-        if i % 2 == 0 and viral_this:
-            viral_index, is_viral = None, True
-        else:
-            viral_index, is_viral = (95 if viral_this else 40), False
+        # T3-F2 起「爆款」唯一判据为 is_viral，样本判据为 viral_index IS NOT NULL：已计算作品两者成对写入
+        viral_index, is_viral = (95, True) if viral_this else (40, False)
         publish_time = NOW - timedelta(days=days_ago, hours=i + 1)
         row = conn.execute(
             """
@@ -515,8 +513,16 @@ def test_batch_tags_groups_roles_pause_resume(conn, test_dsn):
         "/api/accounts/batch",
         json={"account_ids": [accounts[4], accounts[7], accounts[0], accounts[9]], "action": "resume"},
     ).json()
-    assert resume["affected"] == 3
-    assert resume["skipped"] == [{"account_id": accounts[0], "reason": "dropped"}]
+    assert resume["affected"] == 2
+    # 批量恢复只处理 paused；login_required 必须走 /resume 人工确认，不能被批量绕过
+    assert resume["skipped"] == [
+        {"account_id": accounts[0], "reason": "dropped"},
+        {"account_id": accounts[9], "reason": "status_login_required"},
+    ]
+    assert (
+        conn.execute("SELECT status FROM accounts WHERE id = %s", (accounts[9],)).fetchone()[0]
+        == "login_required"
+    )
     statuses = dict(
         conn.execute(
             "SELECT id::text, status FROM accounts WHERE id = ANY(%s::uuid[])",
@@ -527,7 +533,7 @@ def test_batch_tags_groups_roles_pause_resume(conn, test_dsn):
         accounts[4]: "active",
         accounts[7]: "active",
         accounts[0]: "active",
-        accounts[9]: "active",
+        accounts[9]: "login_required",  # 批量恢复不绕过重新登录确认
     }
 
 

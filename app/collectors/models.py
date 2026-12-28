@@ -39,10 +39,12 @@ class AccountProfile:
 
 @dataclass(frozen=True)
 class WorkStats:
-    digg: int = 0
-    comment: int = 0
-    collect: int = 0
-    share: int = 0
+    """互动统计。字段为 None 表示上游本次未返回该字段（缺失），不得补 0 落库。"""
+
+    digg: int | None = None
+    comment: int | None = None
+    collect: int | None = None
+    share: int | None = None
     play: int | None = None               # 对标作品通常不可得，保持 None（不补 0）
 
 

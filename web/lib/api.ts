@@ -659,6 +659,8 @@ export interface AccountListItem extends AccountSummary {
   burst_viral_30d: number;
   burst_rate_30d: number | null;
   burst_label: string | null;
+  /** 爆款率指标状态：pending=作品尚未计算指标；insufficient=样本不足 5 条；ready=可读；no_works=近30天无作品 */
+  metrics_state: "no_works" | "pending" | "insufficient" | "ready";
   tags: AccountTagSummary[];
   groups: AccountGroupSummary[];
 }
@@ -760,4 +762,659 @@ export function batchAccounts(input: BatchAccountsInput): Promise<BatchAccountsR
 export function buildAccountExportUrl(query: AccountListQuery): string {
   const qs = buildAccountQueryString(query, false);
   return `${API_BASE_URL}/api/accounts/export${qs ? `?${qs}` : ""}`;
+}
+
+// --------------------------------------------------------------------------- 作品库（T3-F3 / F4 / F5）
+
+export type WorkSort =
+  | "publish_time"
+  | "first_seen_at"
+  | "created_at"
+  | "digg"
+  | "comment_count"
+  | "collect_count"
+  | "share_count"
+  | "engagement"
+  | "interaction_rate"
+  | "viral_index"
+  | "rising_score"
+  | "duration_sec"
+  | "play_count";
+
+export type AnalysisMark = "none" | "pending" | "done" | "referenced";
+export type MetricsState = "ready" | "insufficient" | "pending";
+
+export interface WorkAuthor {
+  id: string | null;
+  nickname: string | null;
+  avatar_url: string | null;
+  followers: number | null;
+  role: string | null;
+}
+
+export interface WorkListItem {
+  id: string;
+  platform: string;
+  platform_work_id: string;
+  work_type: string;
+  title: string | null;
+  description: string | null;
+  hashtags: string[];
+  duration_sec: number | null;
+  publish_time: string | null;
+  cover_url: string | null;
+  share_url: string | null;
+  music_title: string | null;
+  music_author: string | null;
+  digg: number | null;
+  comment_count: number | null;
+  collect_count: number | null;
+  share_count: number | null;
+  play_count: number | null;
+  engagement: number | null;
+  interaction_rate: number | null;
+  viral_index: number | null;
+  rising_score: number | null;
+  is_viral: boolean;
+  is_rising: boolean;
+  is_low_fan_viral: boolean;
+  metric_version: number;
+  metrics_computed_at: string | null;
+  metrics_state: MetricsState;
+  analysis_status: string;
+  transcript_status: string;
+  analysis_mark: AnalysisMark;
+  is_favorited: boolean;
+  source: string;
+  detail_synced_at: string | null;
+  first_seen_at: string;
+  last_synced_at: string | null;
+  has_inspiration: boolean;
+  inspiration_id: string | null;
+  author: WorkAuthor;
+}
+
+export interface WorkListResult {
+  items: WorkListItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  sort: WorkSort;
+  order: "asc" | "desc";
+}
+
+export interface WorkListQuery {
+  account?: string;
+  group?: string;
+  group_match?: "any" | "all";
+  tag?: string;
+  tag_match?: "any" | "all";
+  q?: string;
+  publish_from?: string;
+  publish_to?: string;
+  duration_min?: number;
+  duration_max?: number;
+  engagement_min?: number;
+  engagement_max?: number;
+  viral_min?: number;
+  viral_max?: number;
+  rising_min?: number;
+  rising_max?: number;
+  is_viral?: boolean;
+  is_rising?: boolean;
+  is_low_fan_viral?: boolean;
+  analysis_status?: string;
+  analysis_mark?: string;
+  favorite?: boolean;
+  has_inspiration?: boolean;
+  work_type?: string;
+  sort?: WorkSort;
+  order?: "asc" | "desc";
+  page?: number;
+  page_size?: number;
+}
+
+function buildWorkQueryString(query: WorkListQuery): string {
+  const params = new URLSearchParams();
+  const entries: [string, string | number | boolean | undefined][] = [
+    ["account", query.account],
+    ["group", query.group],
+    ["group_match", query.group ? query.group_match : undefined],
+    ["tag", query.tag],
+    ["tag_match", query.tag ? query.tag_match : undefined],
+    ["q", query.q?.trim() || undefined],
+    ["publish_from", query.publish_from],
+    ["publish_to", query.publish_to],
+    ["duration_min", query.duration_min],
+    ["duration_max", query.duration_max],
+    ["engagement_min", query.engagement_min],
+    ["engagement_max", query.engagement_max],
+    ["viral_min", query.viral_min],
+    ["viral_max", query.viral_max],
+    ["rising_min", query.rising_min],
+    ["rising_max", query.rising_max],
+    ["is_viral", query.is_viral === undefined ? undefined : query.is_viral],
+    ["is_rising", query.is_rising === undefined ? undefined : query.is_rising],
+    ["is_low_fan_viral", query.is_low_fan_viral === undefined ? undefined : query.is_low_fan_viral],
+    ["analysis_status", query.analysis_status],
+    ["analysis_mark", query.analysis_mark],
+    ["favorite", query.favorite === undefined ? undefined : query.favorite],
+    ["has_inspiration", query.has_inspiration === undefined ? undefined : query.has_inspiration],
+    ["work_type", query.work_type],
+    ["sort", query.sort],
+    ["order", query.order],
+    ["page", query.page],
+    ["page_size", query.page_size],
+  ];
+  for (const [key, value] of entries) {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  return params.toString();
+}
+
+export function listWorks(query: WorkListQuery): Promise<WorkListResult> {
+  const qs = buildWorkQueryString(query);
+  return apiFetch<WorkListResult>(`/api/works${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 15_000 });
+}
+
+export interface WorkFilterAccountOption {
+  id: string;
+  nickname: string;
+  avatar_url: string | null;
+  followers: number | null;
+  work_count: number;
+}
+
+export interface WorkFilterGroupOption {
+  id: string;
+  name: string;
+  kind: string;
+  account_count: number;
+}
+
+export interface WorkFilterTagOption {
+  id: string;
+  name: string;
+  kind: string;
+  category: string | null;
+  color: string | null;
+  account_count: number;
+}
+
+export interface WorkFilterOptions {
+  accounts: WorkFilterAccountOption[];
+  groups: WorkFilterGroupOption[];
+  tags: WorkFilterTagOption[];
+}
+
+export function getWorkFilterOptions(query: {
+  group?: string;
+  group_match?: "any" | "all";
+  tag?: string;
+  tag_match?: "any" | "all";
+} = {}): Promise<WorkFilterOptions> {
+  const params = new URLSearchParams();
+  if (query.group) {
+    params.set("group", query.group);
+    if (query.group_match) params.set("group_match", query.group_match);
+  }
+  if (query.tag) {
+    params.set("tag", query.tag);
+    if (query.tag_match) params.set("tag_match", query.tag_match);
+  }
+  const qs = params.toString();
+  return apiFetch<WorkFilterOptions>(`/api/works/filters${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export interface WorkSnapshot {
+  captured_at: string;
+  digg: number | null;
+  comment_count: number | null;
+  collect_count: number | null;
+  share_count: number | null;
+  play_count: number | null;
+  delta_digg: number | null;
+}
+
+export interface WorkDetailEntries {
+  transcript: { available: boolean };
+  analysis: {
+    available: boolean;
+    status: string | null;
+    edited_by_user: boolean;
+    model: string | null;
+    prompt_version: string | null;
+    updated_at: string | null;
+  };
+  comments: { collected: number; top_level: number };
+  inspiration: { id: string; insight_type: string; status: string; created_at: string } | null;
+}
+
+export interface WorkDetail extends WorkListItem {
+  snapshots: WorkSnapshot[];
+  entries: WorkDetailEntries;
+}
+
+export function getWork(id: string): Promise<WorkDetail> {
+  return apiFetch<WorkDetail>(`/api/works/${encodeURIComponent(id)}`, {}, { timeoutMs: 15_000 });
+}
+
+export function getWorkSnapshots(id: string): Promise<{ work_id: string; items: WorkSnapshot[]; total: number }> {
+  return apiFetch(`/api/works/${encodeURIComponent(id)}/snapshots`, {}, { timeoutMs: 10_000 });
+}
+
+export interface WorkMarksPatch {
+  is_favorited?: boolean;
+  analysis_mark?: AnalysisMark;
+}
+
+export interface WorkMarksResult {
+  work_id: string;
+  is_favorited: boolean;
+  analysis_mark: AnalysisMark;
+  analysis_status: string;
+}
+
+export function updateWorkMarks(id: string, patch: WorkMarksPatch): Promise<WorkMarksResult> {
+  return apiFetch<WorkMarksResult>(`/api/works/${encodeURIComponent(id)}/marks`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export interface WorkInspirationInput {
+  insight_type?: "topic" | "hook" | "structure" | "golden_line" | "demand" | "counter_example" | "other";
+  excerpt?: string;
+  my_judgment?: string;
+  tags?: string[];
+}
+
+export interface InspirationCard {
+  id: string;
+  source_type: string;
+  source_id: string | null;
+  source_url: string | null;
+  excerpt: string | null;
+  insight_type: string;
+  my_judgment: string | null;
+  track_id: string | null;
+  tags: string[];
+  status: string;
+  created_at: string;
+  updated_at: string;
+  created: boolean;
+  duplicate: boolean;
+  work_marks?: { is_favorited: boolean; analysis_mark: AnalysisMark };
+}
+
+export function createWorkInspiration(id: string, input: WorkInspirationInput = {}): Promise<InspirationCard> {
+  return apiFetch<InspirationCard>(`/api/works/${encodeURIComponent(id)}/inspiration`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export interface MetricDefinitions {
+  metric_version: number;
+  thresholds: {
+    pool_window_days: number;
+    min_pool_sample: number;
+    viral_threshold: number;
+    low_fan_viral_threshold: number;
+    low_fan_followers: number;
+    rising_threshold: number;
+    rising_window_hours: number;
+    ir_follower_floor: number;
+  };
+  definitions: { key: string; name: string; formula: string }[];
+}
+
+export function getMetricDefinitions(): Promise<MetricDefinitions> {
+  return apiFetch<MetricDefinitions>("/api/metrics/definitions", {}, { timeoutMs: 10_000 });
+}
+
+export function recomputeWorkMetrics(id: string): Promise<Record<string, unknown>> {
+  return apiFetch(`/api/works/${encodeURIComponent(id)}/metrics/recompute`, { method: "POST" });
+}
+
+// --------------------------------------------------------------------------- 趋势雷达：平台热榜（T4-F1）
+
+export interface HotBoardSlot {
+  snapshot_at: string;
+  filled: boolean;
+  count: number;
+  /** 该批次命中订阅词/赛道关键词的条目数（T4-F4） */
+  matched: number;
+}
+
+export interface HotBoardTypeOption {
+  value: string;
+  label: string;
+}
+
+export interface HotBoardOverview {
+  board_type: string;
+  label: string;
+  date: string;
+  timezone: string;
+  interval_minutes: number;
+  expected_slots: number;
+  filled_slots: number;
+  /** 当日各已采批次命中关键词的条目总数（T4-F4） */
+  matched_count: number;
+  missing_slots: string[];
+  latest_snapshot_at: string | null;
+  latest_in_day: string | null;
+  slots: HotBoardSlot[];
+  board_types: HotBoardTypeOption[];
+}
+
+export interface HotBoardItem {
+  id: number;
+  rank: number;
+  title: string;
+  heat: number | null;
+  category: string | null;
+  item_url: string | null;
+  matched_keyword: string | null;
+  content_count: number | null;
+  cover_url: string | null;
+}
+
+export interface HotBoardItems {
+  board_type: string;
+  snapshot_at: string;
+  total: number;
+  items: HotBoardItem[];
+}
+
+export function getHotBoards(params: { board_type?: string; date?: string } = {}): Promise<HotBoardOverview> {
+  const qs = new URLSearchParams();
+  if (params.board_type) qs.set("board_type", params.board_type);
+  if (params.date) qs.set("date", params.date);
+  const suffix = qs.toString();
+  return apiFetch<HotBoardOverview>(`/api/hot-boards${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 12_000 });
+}
+
+export function getHotBoardItems(params: { board_type?: string; snapshot_at: string }): Promise<HotBoardItems> {
+  const qs = new URLSearchParams();
+  if (params.board_type) qs.set("board_type", params.board_type);
+  qs.set("snapshot_at", params.snapshot_at);
+  return apiFetch<HotBoardItems>(`/api/hot-boards/items?${qs.toString()}`, {}, { timeoutMs: 12_000 });
+}
+
+export function backfillHotBoards(input: { board_type?: string; date?: string } = {}): Promise<{
+  job_id: string | null;
+  created: boolean;
+  dedupe_key: string;
+}> {
+  return apiFetch("/api/hot-boards/backfill", { method: "POST", body: JSON.stringify(input) });
+}
+
+// --------------------------------------------------------------------------- 自建同赛道榜单（T4-F2）
+
+export type TrendBoardType = "rising" | "low_fan_viral" | "high_interaction" | "top_comments";
+
+export interface TrendBoardMeta {
+  type: TrendBoardType;
+  title: string;
+  short: string;
+  description: string;
+  criteria: string;
+}
+
+export interface TrendBoardOptions {
+  boards: TrendBoardMeta[];
+  tracks: { id: string; name: string }[];
+  groups: { id: string; name: string; kind: string }[];
+}
+
+export interface TrendWorkTag {
+  id: string;
+  name: string;
+  kind: string;
+  category: string | null;
+  color: string | null;
+}
+
+export interface TrendWorkCard {
+  id: string;
+  platform: string;
+  platform_work_id: string;
+  work_type: string;
+  title: string | null;
+  description: string | null;
+  hashtags: string[];
+  duration_sec: number | null;
+  publish_time: string | null;
+  cover_url: string | null;
+  share_url: string | null;
+  digg: number;
+  comment_count: number;
+  collect_count: number;
+  share_count: number;
+  play_count: number | null;
+  engagement: number | null;
+  interaction_rate: number | null;
+  viral_index: number | null;
+  rising_score: number | null;
+  is_viral: boolean;
+  is_rising: boolean;
+  is_low_fan_viral: boolean;
+  analysis_status: string;
+  analysis_mark: AnalysisMark;
+  is_favorited: boolean;
+  first_seen_at: string;
+  last_synced_at: string | null;
+  has_inspiration: boolean;
+  inspiration_id: string | null;
+  author: WorkAuthor;
+  tags: TrendWorkTag[];
+}
+
+export interface TrendComment {
+  id: string;
+  platform_comment_id: string;
+  content: string;
+  digg_count: number;
+  reply_count: number;
+  author_name: string | null;
+  publish_time: string | null;
+  ratio_to_work_digg: number | null;
+}
+
+export interface TrendBoardItem {
+  rank: number;
+  kind: "work" | "comment";
+  work: TrendWorkCard;
+  comment: TrendComment | null;
+}
+
+export interface TrendBoardResult {
+  board: TrendBoardType;
+  title: string;
+  description: string;
+  criteria: string;
+  generated_at: string;
+  total: number;
+  limit: number;
+  filters: { track: string | null; group: string | null };
+  items: TrendBoardItem[];
+}
+
+export function getTrendBoardOptions(): Promise<TrendBoardOptions> {
+  return apiFetch<TrendBoardOptions>("/api/trend-boards/options", {}, { timeoutMs: 10_000 });
+}
+
+export function getTrendBoard(
+  board: TrendBoardType,
+  params: { track?: string; group?: string; limit?: number } = {},
+): Promise<TrendBoardResult> {
+  const qs = new URLSearchParams();
+  if (params.track) qs.set("track", params.track);
+  if (params.group) qs.set("group", params.group);
+  if (params.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString();
+  return apiFetch<TrendBoardResult>(`/api/trend-boards/${encodeURIComponent(board)}${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 12_000 });
+}
+
+// --------------------------------------------------------------------------- 赛道热词周报（T4-F3）
+
+export type HotWordSource = "title" | "hashtag" | "desc" | "mixed";
+
+export interface HotWordSampleWork {
+  id: string;
+  title: string | null;
+  cover_url: string | null;
+  publish_time: string | null;
+  digg: number;
+  engagement: number | null;
+  viral_index: number | null;
+  is_viral: boolean;
+  author_nickname: string | null;
+}
+
+export interface HotWordItem {
+  rank: number;
+  word: string;
+  mentions: number;
+  prev_mentions: number;
+  growth: number | null;
+  is_new: boolean;
+  source: HotWordSource;
+  /** 命中当前赛道关键词或订阅词时返回命中的关键词（T4-F4，查询时匹配） */
+  matched_keyword: string | null;
+  sample_work_ids: string[];
+  sample_works: HotWordSampleWork[];
+}
+
+export interface HotWordsResult {
+  track_id: string | null;
+  track_name: string | null;
+  stat_week: string;
+  week_start: string;
+  week_end: string;
+  tracks: { id: string; name: string }[];
+  available_weeks: string[];
+  generated_at: string;
+  total: number;
+  items: HotWordItem[];
+}
+
+export function getHotWords(params: { track?: string; week?: string } = {}): Promise<HotWordsResult> {
+  const qs = new URLSearchParams();
+  if (params.track) qs.set("track", params.track);
+  if (params.week) qs.set("week", params.week);
+  const suffix = qs.toString();
+  return apiFetch<HotWordsResult>(`/api/hot-words${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 12_000 });
+}
+
+export function recomputeHotWords(input: { track_id?: string; week?: string } = {}): Promise<{
+  job_id: string | null;
+  created: boolean;
+  stat_week: string;
+  track_id: string | null;
+  dedupe_key: string;
+}> {
+  return apiFetch("/api/hot-words/recompute", { method: "POST", body: JSON.stringify(input) }, { timeoutMs: 12_000 });
+}
+
+// --------------------------------------------------------------------------- 灵感卡统一创建（T3-F5 / T4-F3 / T4-F5 共用）
+
+export interface InspirationCreateInput {
+  source_type: "work" | "comment" | "hot_item" | "hot_word" | "manual";
+  source_id?: string;
+  source_url?: string;
+  excerpt?: string;
+  insight_type?: "topic" | "hook" | "structure" | "golden_line" | "demand" | "counter_example" | "other";
+  my_judgment?: string;
+  track_id?: string;
+  tags?: string[];
+}
+
+export function createInspiration(input: InspirationCreateInput): Promise<InspirationCard> {
+  return apiFetch<InspirationCard>("/api/inspirations", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+// --------------------------------------------------------------------------- 关键词与订阅词（T4-F4）
+
+export interface KeywordSubscription {
+  id: string;
+  word: string;
+  created_at: string;
+}
+
+export interface TrackKeywordItem {
+  id: string;
+  name: string;
+  keywords: string[];
+}
+
+export interface KeywordsConfig {
+  subscriptions: KeywordSubscription[];
+  tracks: TrackKeywordItem[];
+}
+
+export interface KeywordHit {
+  id: number;
+  board_type: string;
+  snapshot_at: string;
+  rank: number;
+  title: string;
+  heat: number | null;
+  item_url: string | null;
+  matched_keyword: string;
+}
+
+export interface KeywordHitsResult {
+  hours: number;
+  limit: number;
+  total: number;
+  items: KeywordHit[];
+}
+
+export function getKeywordsConfig(): Promise<KeywordsConfig> {
+  return apiFetch<KeywordsConfig>("/api/keywords", {}, { timeoutMs: 10_000 });
+}
+
+export function createKeywordSubscription(word: string): Promise<KeywordSubscription> {
+  return apiFetch<KeywordSubscription>("/api/keywords/subscriptions", {
+    method: "POST",
+    body: JSON.stringify({ word }),
+  });
+}
+
+export function updateKeywordSubscription(id: string, word: string): Promise<KeywordSubscription> {
+  return apiFetch<KeywordSubscription>(`/api/keywords/subscriptions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ word }),
+  });
+}
+
+export function deleteKeywordSubscription(id: string): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch(`/api/keywords/subscriptions/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function updateTrackKeywords(
+  trackId: string,
+  keywords: string[],
+): Promise<{ track_id: string; track_name: string; keywords: string[] }> {
+  return apiFetch(`/api/keywords/tracks/${encodeURIComponent(trackId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ keywords }),
+  });
+}
+
+export function getKeywordHits(params: { hours?: number; limit?: number } = {}): Promise<KeywordHitsResult> {
+  const qs = new URLSearchParams();
+  if (params.hours) qs.set("hours", String(params.hours));
+  if (params.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString();
+  return apiFetch<KeywordHitsResult>(`/api/keywords/hits${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 10_000 });
 }

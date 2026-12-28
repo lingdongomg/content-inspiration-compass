@@ -20,8 +20,14 @@ JOB_HOT_SNAPSHOT = "hot_snapshot"
 JOB_MY_ACCOUNT_SYNC = "my_account_sync"
 JOB_GROUP_RECOMPUTE = "group_recompute"
 JOB_ACCOUNT_SNAPSHOT = "account_snapshot"
+JOB_WORK_METRICS = "work_metrics"
+JOB_METRICS_RECOMPUTE = "metrics_recompute"
+JOB_HOT_BACKFILL = "hot_backfill"
+JOB_HOT_WORDS = "hot_words_compute"
+JOB_WORK_TRANSCRIPT = "work_transcript"
+JOB_WORK_ANALYSIS = "work_analysis"
 
-#: job_type -> 允许的 target_type（与 001_baseline.sql + 005/006 迁移的 CHECK 约束一致）
+#: job_type -> 允许的 target_type（与 001_baseline.sql + 005–008 迁移的 CHECK 约束一致）
 JOB_TARGET_TYPES: dict[str, str] = {
     JOB_ACCOUNT_SYNC: "account",
     JOB_WORK_DISCOVER: "account",
@@ -32,8 +38,33 @@ JOB_TARGET_TYPES: dict[str, str] = {
     JOB_MY_ACCOUNT_SYNC: "account",
     JOB_GROUP_RECOMPUTE: "all",
     JOB_ACCOUNT_SNAPSHOT: "account",
+    JOB_WORK_METRICS: "work",
+    JOB_METRICS_RECOMPUTE: "all",
+    JOB_HOT_BACKFILL: "all",
+    JOB_HOT_WORDS: "all",
+    JOB_WORK_TRANSCRIPT: "work",
+    JOB_WORK_ANALYSIS: "work",
 }
 JOB_TYPES = frozenset(JOB_TARGET_TYPES)
+
+#: 各任务类型的默认优先级（越小越优先）——单一来源；调度器与业务服务必须引用这里，不得各自硬编码。
+JOB_PRIORITIES: dict[str, int] = {
+    JOB_HOT_SNAPSHOT: 3,
+    JOB_HOT_BACKFILL: 4,
+    JOB_ACCOUNT_SYNC: 5,
+    JOB_ACCOUNT_SNAPSHOT: 5,
+    JOB_WORK_DISCOVER: 5,     # 发现先于详情：新作品尽快进入后续链路
+    JOB_WORK_DETAIL: 6,
+    JOB_COMMENT_SYNC: 6,
+    JOB_MY_ACCOUNT_SYNC: 5,
+    JOB_WORK_SNAPSHOT: 7,
+    JOB_WORK_METRICS: 7,
+    JOB_GROUP_RECOMPUTE: 8,
+    JOB_METRICS_RECOMPUTE: 8,
+    JOB_HOT_WORDS: 8,
+    JOB_WORK_TRANSCRIPT: 8,
+    JOB_WORK_ANALYSIS: 8,
+}
 
 BACKOFF_BASE_SEC = 10.0
 BACKOFF_CAP_SEC = 600.0

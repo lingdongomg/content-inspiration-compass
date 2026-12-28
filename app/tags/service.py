@@ -9,6 +9,21 @@ from typing import Any, Callable
 from psycopg import errors as pg_errors
 
 from app.jobs.queue import ensure_utc
+from app.metrics.thresholds import (
+    BURST_HIGH_RATE,
+    BURST_MID_RATE,
+    BURST_MIN_SAMPLE,
+    BURST_WINDOW_DAYS,
+    FREQ_DAILY_MIN,
+    FREQ_ONE_MIN,
+    FREQ_THREE_MIN,
+    SIZE_DAILY_FOLLOWERS,
+    SIZE_GROWTH_FOLLOWERS,
+    SIZE_MID_FOLLOWERS,
+    WEEKLY_FACTOR,
+    WORK_METRICS_COMPUTED_SQL,
+    WORK_VIRAL_SQL,
+)
 from app.tags.form_classifier import (
     FORM_TAG_PREFIX,
     FORM_TAGS,
@@ -21,15 +36,6 @@ from app.tags.form_classifier import (
 logger = logging.getLogger("tracklens.tags")
 
 FORM_CATEGORY = "内容形式"
-SIZE_DAILY_FOLLOWERS = 1_000_000
-SIZE_MID_FOLLOWERS = 100_000
-SIZE_GROWTH_FOLLOWERS = 10_000
-FREQ_DAILY_MIN = 6.0
-FREQ_THREE_MIN = 3.0
-FREQ_ONE_MIN = 1.0
-BURST_HIGH_RATE = 0.30
-BURST_MID_RATE = 0.10
-BURST_MIN_SAMPLE = 5
 SYSTEM_CATEGORIES = ("量级", "更新频率", "爆款率")
 
 _UNSET: Any = object()
@@ -315,37 +321,32 @@ def recompute_account_tags(conn: Any, account_id: str, *, now: datetime | None =
     if row is None:
         raise TagAccountNotFoundError(account_id)
     followers = row[1]
-    since = current - timedelta(days=30)
+    since = current - timedelta(days=BURST_WINDOW_DAYS)
     system_ids = _system_tag_ids(conn)
 
-    posts_30d = int(
-        conn.execute(
-            "SELECT count(*) FROM works WHERE account_id = %s AND publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s",
-            (account_id, since, current),
-        ).fetchone()[0]
-    )
-    weekly_posts = posts_30d * 7.0 / 30.0
-
-    burst_sample = int(
-        conn.execute(
-            """
-            SELECT count(*) FROM works
-            WHERE account_id = %s AND publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
-              AND (viral_index IS NOT NULL OR is_viral)
-            """,
-            (account_id, since, current),
-        ).fetchone()[0]
-    )
-    burst_viral = int(
-        conn.execute(
-            """
-            SELECT count(*) FROM works
-            WHERE account_id = %s AND publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
-              AND (is_viral OR (viral_index IS NOT NULL AND viral_index >= 90))
-            """,
-            (account_id, since, current),
-        ).fetchone()[0]
-    )
+    metrics_row = conn.execute(
+        f"""
+        SELECT
+            count(*) FILTER (
+                WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
+            )::int,
+            count(*) FILTER (
+                WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
+                  AND ({WORK_METRICS_COMPUTED_SQL})
+            )::int,
+            count(*) FILTER (
+                WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
+                  AND ({WORK_VIRAL_SQL})
+            )::int
+        FROM works
+        WHERE account_id = %s
+        """,
+        (since, current, since, current, since, current, account_id),
+    ).fetchone()
+    posts_30d = int(metrics_row[0] or 0)
+    burst_sample = int(metrics_row[1] or 0)
+    burst_viral = int(metrics_row[2] or 0)
+    weekly_posts = posts_30d * WEEKLY_FACTOR
     burst_rate = (burst_viral / burst_sample) if burst_sample else None
 
     size_name = size_tag_for(followers)
@@ -486,12 +487,6 @@ def set_content_form(conn: Any, account_id: str, form: str) -> dict[str, Any]:
     return {"account_id": account_id, "form": form, "tag_id": tag_id}
 
 
-def _default_llm_call(messages: list[dict[str, str]]) -> str:
-    from app.llm import chat_completion
-
-    return chat_completion(messages)
-
-
 def classify_account_form_ai(
     conn: Any,
     account_id: str,
@@ -523,7 +518,14 @@ def classify_account_form_ai(
         for r in work_rows
     ]
     messages = build_form_messages(profile, works)
-    caller = llm_call or _default_llm_call
+    if llm_call is None:
+        # T5：所有 LLM 调用统一经预算守卫与用量记账（调用前查当日额度，成功/失败都写 llm_usage）
+        from app.analysis.budget import guarded_chat_completion
+
+        def caller(messages: list[dict[str, str]]) -> str:
+            return guarded_chat_completion(conn, messages, purpose="account_form", timeout=30.0).content
+    else:
+        caller = llm_call
     suggestion: FormSuggestion | None = None
     last_error: FormClassificationError | None = None
     for _ in range(2):

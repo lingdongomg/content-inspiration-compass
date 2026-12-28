@@ -9,8 +9,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
+from app.analysis import budget
 from app.config import Settings
-from app.llm import LLMNotConfiguredError
+from app.llm import LLMCompletion, LLMNotConfiguredError
 from app.main import create_app
 from app.tags import service as tag_service
 from app.tags.form_classifier import FormClassificationError
@@ -214,9 +215,9 @@ def test_ten_accounts_tag_spot_check(conn):
                 account,
                 f"spot_{index:02d}_w{j}",
                 publish_time=NOW - timedelta(hours=2 + j),
-                # 交替使用 is_viral 与 viral_index≥90 两种爆款口径（既验证 OR 条件，也验证样本统计）
-                viral_index=None if (j % 2 == 0 and j < viral) else (96 if j < viral else 40),
-                is_viral=(j % 2 == 0 and j < viral),
+                # T3-F2 起「爆款」唯一判据为 is_viral，样本判据为 viral_index IS NOT NULL：已计算作品两者成对写入
+                viral_index=96 if j < viral else 40,
+                is_viral=(j < viral),
             )
         # 窗口外作品不应计入：每个账号追加 12 条 40 天前的爆款（若计入会改变频率与爆款率）
         for j in range(12):
@@ -532,10 +533,14 @@ def test_api_tags_crud_merge_account_tags_and_form(conn, test_dsn, monkeypatch):
     assert all_re.status_code == 200 and all_re.json()["accounts"] >= 2
 
     # 内容形式 AI 初判 → 待确认 → 确认 → 手动设置
+    # T5：默认 LLM 调用统一经 budget.guarded_chat_completion，测试在此注入假响应
+    def _fake_completion(content: str) -> LLMCompletion:
+        return LLMCompletion(content=content, model="test-model", prompt_tokens=12, completion_tokens=20, total_tokens=32)
+
     monkeypatch.setattr(
-        tag_service,
-        "_default_llm_call",
-        lambda messages: json.dumps({"form": "口播", "confidence": 0.88, "reason": "讲解型内容"}),
+        budget,
+        "guarded_chat_completion",
+        lambda conn, messages, **kwargs: _fake_completion(json.dumps({"form": "口播", "confidence": 0.88, "reason": "讲解型内容"})),
     )
     classified = client.post(f"/api/accounts/{account_a}/tags/classify-form")
     assert classified.status_code == 200
@@ -561,14 +566,14 @@ def test_api_tags_crud_merge_account_tags_and_form(conn, test_dsn, monkeypatch):
     assert client.put(f"/api/accounts/{uuid.uuid4()}/form", json={"form": "教程"}).status_code == 404
 
     # LLM 错误映射
-    def _raise_not_configured(messages):
+    def _raise_not_configured(conn, messages, **kwargs):
         raise LLMNotConfiguredError("未配置 LLM_API_KEY")
 
-    monkeypatch.setattr(tag_service, "_default_llm_call", _raise_not_configured)
+    monkeypatch.setattr(budget, "guarded_chat_completion", _raise_not_configured)
     llm_missing = client.post(f"/api/accounts/{account_a}/tags/classify-form")
     assert llm_missing.status_code == 503 and llm_missing.json()["error"]["code"] == "LLM_NOT_CONFIGURED"
 
-    monkeypatch.setattr(tag_service, "_default_llm_call", lambda messages: "not json")
+    monkeypatch.setattr(budget, "guarded_chat_completion", lambda conn, messages, **kwargs: _fake_completion("not json"))
     bad_llm = client.post(f"/api/accounts/{account_a}/tags/classify-form")
     assert bad_llm.status_code == 502 and bad_llm.json()["error"]["code"] == "LLM_CLASSIFY_FAILED"
 

@@ -125,14 +125,14 @@ def _seed_rich_account(conn) -> str:
     """8 条作品：6 条在近 30 天（3 爆款 / 6 样本 = 50%）、2 条在窗口外；1 条图集。"""
     account = _insert_account(conn, "profile_rich")
     spec = [
-        ("w1", datetime(2026, 12, 26, 1, 30, tzinfo=timezone.utc), "video", "小户型收纳技巧 第一集", "小户型收纳技巧分享 #家居", ["家装", "收纳"], 45, 95, False, 120, 10, 5, 2),
-        ("w2", datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc), "image", "小户型收纳技巧 第二集", "收纳技巧分享", ["家装"], None, None, True, 80, 6, 3, 1),
+        ("w1", datetime(2026, 12, 26, 1, 30, tzinfo=timezone.utc), "video", "小户型收纳技巧 第一集", "小户型收纳技巧分享 #家居", ["家装", "收纳"], 45, 95, True, 120, 10, 5, 2),
+        ("w2", datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc), "image", "小户型收纳技巧 第二集", "收纳技巧分享", ["家装"], None, 96, True, 80, 6, 3, 1),
         ("w3", datetime(2026, 12, 24, 2, 15, tzinfo=timezone.utc), "video", "卧室改造教程", "手把手教你卧室改造", ["家装", "卧室改造"], 60, 40, False, 30, 2, 1, 0),
         ("w4", datetime(2026, 12, 23, 3, 0, tzinfo=timezone.utc), "video", "厨房收纳清单", "厨房收纳技巧", ["收纳"], 30, 50, False, 25, 1, 0, 0),
-        ("w5", datetime(2026, 12, 22, 4, 45, tzinfo=timezone.utc), "video", "小户型改造前后对比", "小户型改造记录", ["家装"], 55, 95, False, 200, 20, 8, 4),
+        ("w5", datetime(2026, 12, 22, 4, 45, tzinfo=timezone.utc), "video", "小户型改造前后对比", "小户型改造记录", ["家装"], 55, 95, True, 200, 20, 8, 4),
         ("w6", datetime(2026, 12, 21, 5, 0, tzinfo=timezone.utc), "video", "客厅灯光布置", "灯光布置技巧分享", ["灯光"], 40, 40, False, 18, 1, 0, 0),
-        ("old1", datetime(2026, 11, 15, 2, 0, tzinfo=timezone.utc), "video", "旧作品 小户型", "旧作品收纳技巧", ["家装"], 35, 99, False, 300, 30, 10, 5),
-        ("old2", datetime(2026, 11, 10, 2, 0, tzinfo=timezone.utc), "image", "旧图文", "旧作品分享", ["家装"], None, None, True, 150, 8, 4, 2),
+        ("old1", datetime(2026, 11, 15, 2, 0, tzinfo=timezone.utc), "video", "旧作品 小户型", "旧作品收纳技巧", ["家装"], 35, 99, True, 300, 30, 10, 5),
+        ("old2", datetime(2026, 11, 10, 2, 0, tzinfo=timezone.utc), "image", "旧图文", "旧作品分享", ["家装"], None, 97, True, 150, 8, 4, 2),
     ]
     for row in spec:
         _insert_work(conn, account, *row[:2], work_type=row[2], title=row[3], description=row[4],
@@ -240,8 +240,8 @@ def test_profile_card_aggregates_metrics_and_matches_database(conn):
     assert sql_posts == freq["posts_30d"] == 6
     sql_sample, sql_viral = conn.execute(
         """
-        SELECT count(*) FILTER (WHERE viral_index IS NOT NULL OR is_viral),
-               count(*) FILTER (WHERE is_viral OR (viral_index IS NOT NULL AND viral_index >= 90))
+        SELECT count(*) FILTER (WHERE viral_index IS NOT NULL),
+               count(*) FILTER (WHERE is_viral)
         FROM works WHERE account_id = %s AND publish_time BETWEEN %s AND %s
         """,
         (account, NOW - timedelta(days=30), NOW),
@@ -302,7 +302,7 @@ def test_profile_card_empty_and_burst_insufficient_sample(conn):
     for i in range(4):
         _insert_work(
             conn, small, f"small_{i}", NOW - timedelta(days=1, hours=i),
-            title=f"小样测试第{i}条", viral_index=95, is_viral=False, hashtags=["测试"],
+            title=f"小样测试第{i}条", viral_index=95, is_viral=True, hashtags=["测试"],
         )
     small_card = get_profile_card(conn, small, days=30, now=NOW)
     assert small_card["burst"]["sample"] == 4 and small_card["burst"]["viral"] == 4
@@ -337,7 +337,8 @@ def test_profile_card_api_matches_service_and_validation(conn, test_dsn):
     assert resp.status_code == 200
     body = resp.json()
     raw_service = profile_card_service.get_profile_card(conn, account, days=30, now=datetime.now(timezone.utc))
-    service_body = json.loads(json.dumps(jsonable_encoder(raw_service)))
+    # 统一 UTC 时间序列化形式（jsonable_encoder 输出 +00:00，FastAPI JSON 输出 Z），避免依赖库版本差异
+    service_body = json.loads(json.dumps(jsonable_encoder(raw_service)).replace("+00:00", "Z"))
     assert body["account"]["id"] == account
     assert body["update_frequency"] == service_body["update_frequency"]
     assert body["burst"] == service_body["burst"]

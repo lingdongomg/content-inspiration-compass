@@ -20,7 +20,13 @@ from app.groups.rules import (
     validate_rule,
 )
 from app.jobs.queue import ensure_utc
-from app.tags.service import BURST_MIN_SAMPLE
+from app.metrics.thresholds import (
+    BURST_MIN_SAMPLE,
+    BURST_WINDOW_DAYS,
+    WEEKLY_FACTOR,
+    WORK_METRICS_COMPUTED_SQL,
+    WORK_VIRAL_SQL,
+)
 
 GROUP_KINDS = ("static", "smart")
 ROLE_ORDER = ("me", "benchmark", "cross", "observe", "dropped")
@@ -160,19 +166,19 @@ def evaluate_rule(conn: Any, rule: Any, *, now: datetime | None = None) -> list[
     """按规则求值，返回匹配的账号 id 列表（已排除 role='dropped'）。
 
     - 近 30 天窗口：[now - 30 天, now]；周均更新 = 作品数 × 7 / 30；
-    - 爆款率 = 爆款数 / 有指标作品数，样本 < BURST_MIN_SAMPLE（5）时为 NULL（与 T2-F3 标签口径一致）；
-    - 爆款判定：is_viral OR viral_index >= 90；
+    - 爆款率 = 爆款数 / 已计算指标作品数，样本 < BURST_MIN_SAMPLE（5）时为 NULL（与 T2-F3 标签口径一致）；
+    - 爆款判定：works.is_viral（T3-F2 指标引擎按 BI ≥ 90 写入，唯一判据）；
     - tag_id 条件只认 confirmed=true 的账号标签（未确认的 AI 建议不参与分组）。
     """
     current = ensure_utc(now)
     compiled = compile_predicate(rule)  # 非法规则抛 GroupRuleError
-    since = current - timedelta(days=30)
+    since = current - timedelta(days=BURST_WINDOW_DAYS)
     sql = f"""
         WITH metrics AS (
             SELECT a.id AS account_id,
                    a.followers::float8 AS followers,
                    COALESCE(w.posts_30d, 0)::float8 AS posts_30d,
-                   (COALESCE(w.posts_30d, 0) * 7.0 / 30.0)::float8 AS weekly_posts_30d,
+                   (COALESCE(w.posts_30d, 0) * {WEEKLY_FACTOR!r})::float8 AS weekly_posts_30d,
                    CASE WHEN COALESCE(w.sample_30d, 0) >= %s
                         THEN w.viral_30d::float8 / w.sample_30d
                         ELSE NULL END AS burst_rate_30d,
@@ -182,8 +188,8 @@ def evaluate_rule(conn: Any, rule: Any, *, now: datetime | None = None) -> list[
             LEFT JOIN (
                 SELECT account_id,
                        count(*) AS posts_30d,
-                       count(*) FILTER (WHERE viral_index IS NOT NULL OR is_viral) AS sample_30d,
-                       count(*) FILTER (WHERE is_viral OR (viral_index IS NOT NULL AND viral_index >= 90)) AS viral_30d
+                       count(*) FILTER (WHERE {WORK_METRICS_COMPUTED_SQL}) AS sample_30d,
+                       count(*) FILTER (WHERE {WORK_VIRAL_SQL}) AS viral_30d
                 FROM works
                 WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
                 GROUP BY account_id

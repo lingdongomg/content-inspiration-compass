@@ -1,7 +1,9 @@
 """APScheduler 定时入队（T1-F3）：只负责入队，不执行业务。
 
-六个 tick：
-- tick_hot_snapshot      每 30 分钟（minute=*/30）→ hot_snapshot（priority 3）
+八个 tick：
+- tick_hot_snapshot      每 30 分钟（minute=*/30）→ 入队当前 30 分钟槽位的 hot_snapshot（priority 3）
+- tick_hot_backfill      每小时第 5 分钟 → 入队 hot_backfill（扫描缺失热榜槽位并为每个缺口入队 hot_snapshot，priority 4）
+- tick_hot_words         每周一 01:30 → 入队 hot_words_compute，为上一完整周计算全部赛道的热词（priority 8）
 - tick_account_sync      每天 02:05 与 14:05（Asia/Shanghai）→ 对 active 且非 dropped 账号入队 account_sync（priority 5）
 - tick_account_snapshot  每天 03:10 → 对同一账号范围入队 account_snapshot（priority 5，每日快照兜底）
 - tick_work_discover     每 6 小时（00:15/06:15/12:15/18:15）→ 同上账号范围入队 work_discover（priority 6）
@@ -14,7 +16,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,8 @@ from app import db
 from app.jobs import queue
 from app.jobs.handlers import HandlerRegistry
 from app.jobs.queue import ensure_utc
+from app.trends.hot_words import current_week_start
+from app.trends.service import floor_slot
 
 logger = logging.getLogger("tracklens.scheduler")
 SCHEDULER_TZ = "Asia/Shanghai"
@@ -37,14 +41,47 @@ def _active_account_ids(conn: Any) -> list[str]:
 
 
 def enqueue_hot_snapshot_tick(conn: Any, *, now: datetime | None = None) -> str | None:
-    """入队一条热榜快照任务（活跃期间同 dedupe_key 不重复）。"""
+    """入队当前 30 分钟槽位的热榜快照任务（同槽位活跃期不重复；payload 固定槽位起点）。"""
+    current = ensure_utc(now)
+    slot = floor_slot(current)
     return queue.enqueue(
         conn,
         job_type=queue.JOB_HOT_SNAPSHOT,
         target_type="hot_board",
         target_id="trending",
-        dedupe_key="hot_snapshot:trending",
-        priority=3,
+        dedupe_key=f"hot_snapshot:trending:{slot.isoformat()}",
+        priority=queue.JOB_PRIORITIES[queue.JOB_HOT_SNAPSHOT],
+        payload={"snapshot_at": slot.isoformat()},
+        now=current,
+    )
+
+
+def enqueue_hot_words_tick(conn: Any, *, now: datetime | None = None) -> str | None:
+    """每周一入队上一完整周的赛道热词计算（dedupe_key 含周次，同周活跃期不重复）。"""
+    current = ensure_utc(now)
+    stat_week = current_week_start(current) - timedelta(days=7)
+    return queue.enqueue(
+        conn,
+        job_type=queue.JOB_HOT_WORDS,
+        target_type="all",
+        target_id="*",
+        dedupe_key=f"hot_words:all:{stat_week.isoformat()}",
+        priority=queue.JOB_PRIORITIES[queue.JOB_HOT_WORDS],
+        payload={"stat_week": stat_week.isoformat()},
+        now=current,
+    )
+
+
+def enqueue_hot_backfill_tick(conn: Any, *, now: datetime | None = None) -> str | None:
+    """入队一条热榜缺采补采任务（活跃期间同 dedupe_key 不重复）。"""
+    return queue.enqueue(
+        conn,
+        job_type=queue.JOB_HOT_BACKFILL,
+        target_type="all",
+        target_id="*",
+        dedupe_key="hot_backfill:all",
+        priority=queue.JOB_PRIORITIES[queue.JOB_HOT_BACKFILL],
+        payload={"board_type": "trending"},
         now=now,
     )
 
@@ -58,7 +95,7 @@ def enqueue_account_sync_tick(conn: Any, *, now: datetime | None = None) -> list
             target_type="account",
             target_id=account_id,
             dedupe_key=f"account_sync:{account_id}",
-            priority=5,
+            priority=queue.JOB_PRIORITIES[queue.JOB_ACCOUNT_SYNC],
             now=now,
         )
         if job_id:
@@ -76,7 +113,7 @@ def enqueue_account_snapshot_tick(conn: Any, *, now: datetime | None = None) -> 
             target_type="account",
             target_id=account_id,
             dedupe_key=f"account_snapshot:{account_id}",
-            priority=5,
+            priority=queue.JOB_PRIORITIES[queue.JOB_ACCOUNT_SNAPSHOT],
             now=now,
         )
         if job_id:
@@ -93,7 +130,7 @@ def enqueue_work_discover_tick(conn: Any, *, now: datetime | None = None) -> lis
             target_type="account",
             target_id=account_id,
             dedupe_key=f"work_discover:{account_id}",
-            priority=6,
+            priority=queue.JOB_PRIORITIES[queue.JOB_WORK_DISCOVER],
             now=now,
         )
         if job_id:
@@ -133,7 +170,7 @@ def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> lis
             target_type="work",
             target_id=work_id,
             dedupe_key=f"work_snapshot:{work_id}",
-            priority=7,
+            priority=queue.JOB_PRIORITIES[queue.JOB_WORK_SNAPSHOT],
             now=now,
         )
         if job_id:
@@ -149,7 +186,20 @@ def enqueue_group_recompute_tick(conn: Any, *, now: datetime | None = None) -> s
         target_type="all",
         target_id="*",
         dedupe_key="group_recompute:all",
-        priority=8,
+        priority=queue.JOB_PRIORITIES[queue.JOB_GROUP_RECOMPUTE],
+        now=now,
+    )
+
+
+def enqueue_metrics_recompute_tick(conn: Any, *, now: datetime | None = None) -> str | None:
+    """入队一条全量指标重算任务（夜间兜底 + 手动重算共用；活跃期间同 dedupe_key 不重复）。"""
+    return queue.enqueue(
+        conn,
+        job_type=queue.JOB_METRICS_RECOMPUTE,
+        target_type="all",
+        target_id="*",
+        dedupe_key="metrics_recompute:all",
+        priority=queue.JOB_PRIORITIES[queue.JOB_METRICS_RECOMPUTE],
         now=now,
     )
 
@@ -161,6 +211,26 @@ def _run_hot_snapshot_tick(database_url: str) -> None:
         logger.info(
             "scheduler.enqueued",
             extra={"event": "scheduler_enqueued", "tick": "tick_hot_snapshot", "enqueued": 1},
+        )
+
+
+def _run_hot_words_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        job_id = enqueue_hot_words_tick(conn)
+    if job_id:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_hot_words", "enqueued": 1},
+        )
+
+
+def _run_hot_backfill_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        job_id = enqueue_hot_backfill_tick(conn)
+    if job_id:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_hot_backfill", "enqueued": 1},
         )
 
 
@@ -210,13 +280,26 @@ def _run_group_recompute_tick(database_url: str) -> None:
         )
 
 
+def _run_metrics_recompute_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        job_id = enqueue_metrics_recompute_tick(conn)
+    if job_id:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_metrics_recompute", "enqueued": 1},
+        )
+
+
 _TICK_SPECS = (
     ("hot_snapshot", "tick_hot_snapshot", _run_hot_snapshot_tick, {"minute": "*/30"}),
+    ("hot_backfill", "tick_hot_backfill", _run_hot_backfill_tick, {"minute": "5"}),
     ("account_sync", "tick_account_sync", _run_account_sync_tick, {"hour": "2,14", "minute": "5"}),
     ("account_snapshot", "tick_account_snapshot", _run_account_snapshot_tick, {"hour": "3", "minute": "10"}),
     ("work_discover", "tick_work_discover", _run_work_discover_tick, {"hour": "*/6", "minute": "15"}),
     ("work_snapshot", "tick_work_snapshot", _run_work_snapshot_tick, {"minute": "*/15"}),
     ("group_recompute", "tick_group_recompute", _run_group_recompute_tick, {"hour": "*/6", "minute": "25"}),
+    ("metrics_recompute", "tick_metrics_recompute", _run_metrics_recompute_tick, {"hour": "3", "minute": "40"}),
+    ("hot_words_compute", "tick_hot_words", _run_hot_words_tick, {"day_of_week": "mon", "hour": "1", "minute": "30"}),
 )
 
 

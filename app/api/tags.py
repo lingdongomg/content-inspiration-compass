@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app import db
+from app.analysis.budget import BudgetExceededError
 from app.errors import AppError, bad_request, conflict, not_found
 from app.llm import LLMCallError, LLMNotConfiguredError
 from app.tags import service as tag_service
@@ -192,6 +193,8 @@ def classify_content_form(account_id: str, request: Request) -> dict:
             raise not_found("tag", str(exc)) from None
         except LLMNotConfiguredError as exc:
             raise AppError("LLM_NOT_CONFIGURED", str(exc), status_code=503) from None
+        except BudgetExceededError as exc:
+            raise AppError("LLM_BUDGET_EXCEEDED", str(exc), status_code=429) from None
         except (LLMCallError, FormClassificationError) as exc:
             raise AppError("LLM_CLASSIFY_FAILED", str(exc), status_code=502) from None
 

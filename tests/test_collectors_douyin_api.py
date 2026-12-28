@@ -176,7 +176,11 @@ def test_works_mapping_cover_choice_stats_and_pagination(api_key):
     assert first.stats.collect == 5
     assert first.stats.play is None
     assert page.items[1].cover_url == "https://cdn.example/only_square.jpg"
-    assert page.items[1].stats.digg == 0 and page.items[1].tags == ()
+    # 上游缺少 stats：保持 None（缺失不补 0），由写库层保留既有值/列默认值
+    assert page.items[1].stats.digg is None and page.items[1].stats.comment is None
+    assert page.items[1].stats.collect is None and page.items[1].stats.share is None
+    assert page.items[1].stats.play is None
+    assert page.items[1].tags == ()
     assert page.next_cursor == "20"
     assert page.has_more is True
 

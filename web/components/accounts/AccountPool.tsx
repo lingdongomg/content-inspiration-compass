@@ -685,6 +685,10 @@ export function AccountPool() {
                         {Math.round(item.burst_rate_30d * 1000) / 10}%
                         {item.burst_label ? <span className="ml-1 text-xs text-ink-3">{item.burst_label}</span> : null}
                       </span>
+                    ) : item.metrics_state === "pending" ? (
+                      <span className="text-ink-3" title="近 30 天作品尚未完成指标计算；作品详情或快照任务执行后会自动计算">
+                        — <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">待指标</span>
+                      </span>
                     ) : (
                       <span className="text-ink-3" title={`近30天有效样本 ${item.burst_sample_30d} 条（少于 5 条不下结论）`}>
                         — <span className="text-[11px]">样本 {item.burst_sample_30d}</span>

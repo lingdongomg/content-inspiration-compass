@@ -27,6 +27,7 @@ node_modules/
 .next/
 out/
 next-env.d.ts
+*.tsbuildinfo
 npm-debug.log*
 
 # W1 本地数据卷、私密配置与报告

@@ -17,6 +17,15 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.jobs.queue import ensure_utc
+from app.metrics.thresholds import (
+    BURST_MIN_SAMPLE,
+    BURST_WINDOW_DAYS,
+    SIZE_DAILY_FOLLOWERS,
+    SIZE_GROWTH_FOLLOWERS,
+    SIZE_MID_FOLLOWERS,
+    WORK_METRICS_COMPUTED_SQL,
+    WORK_VIRAL_SQL,
+)
 from app.tags.service import burst_tag_for, size_tag_for
 
 VALID_ROLES = ("me", "benchmark", "cross", "observe", "dropped")
@@ -134,10 +143,10 @@ def _escape_like(value: str) -> str:
 
 
 _SIZE_SQL = {
-    "head": "(a.followers >= 1000000)",
-    "mid": "(a.followers >= 100000 AND a.followers < 1000000)",
-    "growth": "(a.followers >= 10000 AND a.followers < 100000)",
-    "new": "(a.followers IS NOT NULL AND a.followers < 10000)",
+    "head": f"(a.followers >= {SIZE_DAILY_FOLLOWERS})",
+    "mid": f"(a.followers >= {SIZE_MID_FOLLOWERS} AND a.followers < {SIZE_DAILY_FOLLOWERS})",
+    "growth": f"(a.followers >= {SIZE_GROWTH_FOLLOWERS} AND a.followers < {SIZE_MID_FOLLOWERS})",
+    "new": f"(a.followers IS NOT NULL AND a.followers < {SIZE_GROWTH_FOLLOWERS})",
 }
 
 
@@ -220,7 +229,7 @@ def _query_items(
     now: datetime | None,
 ) -> tuple[list[dict[str, Any]], int]:
     current = ensure_utc(now)
-    since = current - timedelta(days=30)
+    since = current - timedelta(days=BURST_WINDOW_DAYS)
     where_sql, where_params = _build_where(filters)
     order_sql, _ = _normalize_order(sort, order)
 
@@ -236,11 +245,11 @@ def _query_items(
                    )::int AS posts_30d,
                    count(*) FILTER (
                        WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
-                         AND (viral_index IS NOT NULL OR is_viral)
+                         AND ({WORK_METRICS_COMPUTED_SQL})
                    )::int AS sample_30d,
                    count(*) FILTER (
                        WHERE publish_time IS NOT NULL AND publish_time >= %s AND publish_time <= %s
-                         AND (is_viral OR (viral_index IS NOT NULL AND viral_index >= 90))
+                         AND ({WORK_VIRAL_SQL})
                    )::int AS viral_30d
             FROM works
             GROUP BY account_id
@@ -250,7 +259,7 @@ def _query_items(
                a.status, a.build_status, a.build_error, a.note, a.track_id::text, a.last_synced_at,
                a.created_at,
                COALESCE(ws.posts_30d, 0), COALESCE(ws.sample_30d, 0), COALESCE(ws.viral_30d, 0),
-               CASE WHEN COALESCE(ws.sample_30d, 0) >= 5
+               CASE WHEN COALESCE(ws.sample_30d, 0) >= {BURST_MIN_SAMPLE}
                     THEN ws.viral_30d::float8 / ws.sample_30d
                     ELSE NULL END AS burst_rate_30d
         FROM accounts a
@@ -302,8 +311,17 @@ def _row_to_item(row: tuple[Any, ...]) -> dict[str, Any]:
     weekly = posts_30d * 7.0 / 30.0
     rate_value = float(burst_rate) if burst_rate is not None else None
     burst_tag = burst_tag_for(rate_value, sample_30d)
+    if posts_30d == 0:
+        metrics_state = "no_works"
+    elif sample_30d == 0:
+        metrics_state = "pending"
+    elif sample_30d < BURST_MIN_SAMPLE:
+        metrics_state = "insufficient"
+    else:
+        metrics_state = "ready"
     base.update(
         {
+            "metrics_state": metrics_state,
             "size_tag": size_tag,
             "size_label": size_tag.split("·", 1)[1] if size_tag else None,
             "posts_30d": posts_30d,
@@ -708,13 +726,19 @@ def batch_accounts(
                 )
 
         elif action == "resume":
+            # 批量「恢复」只处理人工暂停（paused）的账号；login_required / error 必须先经
+            # /api/accounts/{id}/resume 由用户确认已重新导入登录态后再恢复，避免绕过契约直接撞风控。
             resumable: list[str] = []
             for account_id in ids:
                 account_role, account_status = existing_accounts[account_id]
                 if account_role == "dropped":
                     skipped.append({"account_id": account_id, "reason": "dropped"})
-                elif account_status != "active":
+                elif account_status == "active":
+                    continue
+                elif account_status == "paused":
                     resumable.append(account_id)
+                else:
+                    skipped.append({"account_id": account_id, "reason": f"status_{account_status}"})
             if resumable:
                 conn.execute(
                     "UPDATE accounts SET status = 'active' WHERE id = ANY(%s::uuid[])",

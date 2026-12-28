@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { WorksLibrary } from "@/components/works/WorksLibrary";
 
 export default function WorksPage() {
-  return <ModulePlaceholder navKey="works" />;
+  return <WorksLibrary />;
 }

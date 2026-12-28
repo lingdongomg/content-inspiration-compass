@@ -68,15 +68,11 @@ def _add_works(
     viral: int = 0,
     days_ago: float = 1.0,
 ) -> None:
-    """插入 count 条作品，其中前 viral 条为爆款（交替使用 is_viral 与 viral_index>=90 两种口径）。"""
+    """插入 count 条作品，其中前 viral 条为爆款（T3-F2 起爆款作品成对写入 viral_index=95 与 is_viral=true）。"""
     for i in range(count):
         viral_this = i < viral
-        if i % 2 == 0 and viral_this:
-            viral_index = None
-            is_viral = True
-        else:
-            viral_index = 95 if viral_this else 40
-            is_viral = False
+        viral_index = 95 if viral_this else 40
+        is_viral = viral_this
         publish_time = NOW - timedelta(days=days_ago, hours=i + 1)
         conn.execute(
             """

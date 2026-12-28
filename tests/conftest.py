@@ -30,10 +30,28 @@ for _key in (
 ):
     os.environ.pop(_key, None)
 
+def pytest_configure(config):  # noqa: ARG001 - pytest hook
+    """可选兼容开关：在不支持服务端预编译语句的嵌入式 PostgreSQL（如 PGlite socket）上跑集成测试时，
+    设置 TEST_DISABLE_PREPARE=1 让 app.db.connect 不发送 PREPARE（普通 PostgreSQL 无需设置）。"""
+    if os.environ.get("TEST_DISABLE_PREPARE") != "1":
+        return
+    import psycopg
+
+    from app import db
+
+    def _connect(database_url: str, *, connect_timeout: int | None = None):
+        kwargs: dict[str, object] = {"autocommit": True, "prepare_threshold": None}
+        if connect_timeout is not None:
+            kwargs["connect_timeout"] = connect_timeout
+        return psycopg.connect(db.normalize_dsn(database_url), **kwargs)
+
+    db.connect = _connect  # type: ignore[assignment]
+
+
 TEST_DB_NAME = "tracklens_test"
 TRUNCATE_SQL = (
-    "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts "
-    "RESTART IDENTITY CASCADE"
+    "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts, hot_items, "
+    "keyword_subscriptions, inspirations RESTART IDENTITY CASCADE"
 )
 
 

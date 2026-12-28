@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { TrendsDashboard } from "@/components/trends/TrendsDashboard";
 
 export default function TrendsPage() {
-  return <ModulePlaceholder navKey="trends" />;
+  return <TrendsDashboard />;
 }

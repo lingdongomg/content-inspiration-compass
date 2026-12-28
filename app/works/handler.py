@@ -6,7 +6,13 @@ from app import db
 from app.config import get_settings
 from app.jobs.handlers import HandlerResult
 from app.jobs.queue import JobRow
-from app.works.service import run_work_detail, run_work_discover, run_work_snapshot
+from app.works.service import (
+    run_metrics_recompute,
+    run_work_detail,
+    run_work_discover,
+    run_work_metrics,
+    run_work_snapshot,
+)
 
 
 def work_discover_handler(job: JobRow) -> HandlerResult:
@@ -25,3 +31,15 @@ def work_snapshot_handler(job: JobRow) -> HandlerResult:
     settings = get_settings()
     with db.connect(settings.database_url, connect_timeout=5) as conn:
         return run_work_snapshot(conn, job)
+
+
+def work_metrics_handler(job: JobRow) -> HandlerResult:
+    settings = get_settings()
+    with db.connect(settings.database_url, connect_timeout=5) as conn:
+        return run_work_metrics(conn, job)
+
+
+def metrics_recompute_handler(job: JobRow) -> HandlerResult:
+    settings = get_settings()
+    with db.connect(settings.database_url, connect_timeout=5) as conn:
+        return run_metrics_recompute(conn, job)

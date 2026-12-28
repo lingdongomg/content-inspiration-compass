@@ -19,6 +19,8 @@ from app.collectors.models import Page, WorkBrief, WorkDetail, WorkStats
 from app.jobs import queue
 from app.jobs.handlers import HandlerResult, PermanentJobError
 from app.jobs.queue import JobRow, ensure_utc
+from app.metrics.thresholds import MetricThresholds
+from app.works.metrics import compute_work_metrics
 from app.works.repository import (
     apply_work_detail,
     update_work_stats,
@@ -32,8 +34,9 @@ logger = logging.getLogger("tracklens.works")
 DISCOVER_PAGE_SIZE = 20
 DISCOVER_MAX_PAGES = 3
 
-PRIORITY_WORK_DETAIL = 6
-PRIORITY_WORK_SNAPSHOT = 7
+PRIORITY_WORK_DISCOVER = queue.JOB_PRIORITIES[queue.JOB_WORK_DISCOVER]
+PRIORITY_WORK_DETAIL = queue.JOB_PRIORITIES[queue.JOB_WORK_DETAIL]
+PRIORITY_WORK_SNAPSHOT = queue.JOB_PRIORITIES[queue.JOB_WORK_SNAPSHOT]
 
 
 def _parse_target_uuid(raw: Any, *, job_type: str) -> str:
@@ -250,8 +253,9 @@ def run_work_detail(
     *,
     adapter: Any | None = None,
     now: datetime | None = None,
+    thresholds: MetricThresholds | None = None,
 ) -> HandlerResult:
-    """作品详情补全：拉取完整字段与音乐/统计并标记 detail_synced_at（幂等）。"""
+    """作品详情补全：拉取完整字段与音乐/统计并标记 detail_synced_at（幂等）；随后重算该作品指标。"""
     current = ensure_utc(now)
     work_id = _parse_target_uuid(job.target_id, job_type="work_detail")
     work = _load_work_with_account(conn, work_id)
@@ -262,6 +266,7 @@ def run_work_detail(
     detail: WorkDetail = adapter.fetch_work(work["platform_work_id"])
     with conn.transaction():
         apply_work_detail(conn, work_id, detail, now=current)
+        compute_work_metrics(conn, work_id, now=current, thresholds=thresholds)
 
     return HandlerResult(
         items_count=1,
@@ -285,8 +290,9 @@ def run_work_snapshot(
     *,
     adapter: Any | None = None,
     now: datetime | None = None,
+    thresholds: MetricThresholds | None = None,
 ) -> HandlerResult:
-    """作品快照：拉取最新互动数，按 captured_at 幂等写 work_snapshots 并更新 works 当前统计。"""
+    """作品快照：拉取最新互动数，按 captured_at 幂等写 work_snapshots 并更新 works 当前统计；随后重算指标。"""
     captured_at = ensure_utc(now)
     work_id = _parse_target_uuid(job.target_id, job_type="work_snapshot")
     work = _load_work_with_account(conn, work_id)
@@ -299,6 +305,7 @@ def run_work_snapshot(
     with conn.transaction():
         update_work_stats(conn, work_id, stats, now=captured_at)
         snapshot = upsert_work_snapshot(conn, work_id, captured_at=captured_at, stats=stats)
+        compute_work_metrics(conn, work_id, now=captured_at, thresholds=thresholds)
 
     return HandlerResult(
         items_count=1,
@@ -315,10 +322,61 @@ def run_work_snapshot(
     )
 
 
+# --------------------------------------------------------------------------- 指标任务（T3-F2）
+
+
+def run_work_metrics(
+    conn: Any,
+    job: JobRow,
+    *,
+    now: datetime | None = None,
+    thresholds: MetricThresholds | None = None,
+) -> HandlerResult:
+    """单作品指标重算任务（手动重算 / 后续 hook 触发）。"""
+    current = ensure_utc(now)
+    work_id = _parse_target_uuid(job.target_id, job_type="work_metrics")
+    result = compute_work_metrics(conn, work_id, now=current, thresholds=thresholds)
+    if result is None:
+        raise PermanentJobError(f"work not found: {work_id}")
+    return HandlerResult(
+        items_count=1,
+        request_info={
+            "work_metrics": {
+                **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in result.items()},
+            }
+        },
+    )
+
+
+def run_metrics_recompute(
+    conn: Any,
+    job: JobRow,
+    *,
+    now: datetime | None = None,
+    thresholds: MetricThresholds | None = None,
+) -> HandlerResult:
+    """全量指标重算任务（夜间定时 + 手动触发）。"""
+    from app.works.metrics import recompute_all_metrics
+
+    current = ensure_utc(now)
+    summary = recompute_all_metrics(conn, now=current, thresholds=thresholds)
+    info = {
+        key: (value.isoformat() if isinstance(value, datetime) else value)
+        for key, value in summary.items()
+        if key != "items"
+    }
+    return HandlerResult(items_count=int(summary["total"]), request_info={"metrics_recompute": info})
+
+
 __all__ = [
     "DISCOVER_PAGE_SIZE",
     "DISCOVER_MAX_PAGES",
+    "PRIORITY_WORK_DISCOVER",
+    "PRIORITY_WORK_DETAIL",
+    "PRIORITY_WORK_SNAPSHOT",
     "run_work_discover",
     "run_work_detail",
     "run_work_snapshot",
+    "run_work_metrics",
+    "run_metrics_recompute",
 ]

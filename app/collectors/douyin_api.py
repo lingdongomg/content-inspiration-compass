@@ -153,12 +153,13 @@ class DouyinAPIBackend:
     # ------------------------------------------------------------------ 映射
     @staticmethod
     def _map_stats(item: Mapping[str, Any]) -> WorkStats:
+        # 缺失字段保持 None：由写库层保留既有值/默认值，不把「上游本次没返回」误写成 0。
         stats = first_mapping(item.get("stats"))
         return WorkStats(
-            digg=as_int(stats.get("digg_count")) or 0,
-            comment=as_int(stats.get("comment_count")) or 0,
-            collect=as_int(stats.get("collect_count")) or 0,
-            share=as_int(stats.get("share_count")) or 0,
+            digg=as_int(stats.get("digg_count")),
+            comment=as_int(stats.get("comment_count")),
+            collect=as_int(stats.get("collect_count")),
+            share=as_int(stats.get("share_count")),
             play=as_int(stats.get("play_count")),
         )
 

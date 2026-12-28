@@ -80,13 +80,24 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     - account_sync（T2-F1）：延迟导入避免模块循环依赖；
     - group_recompute（T2-F4）：定时/手动重算所有智能分组成员快照；
     - account_snapshot（T2-F5）：每日账号粉丝/获赞/作品数快照；
-    - work_discover / work_detail / work_snapshot（T3-F1）：作品发现、详情补全与快照追踪；
-    - 其余 job_type（comment_sync/hot_snapshot 等）由 T4/T6 模块实现后在此追加注册；
+    - work_discover / work_detail / work_snapshot（T3-F1）与 work_metrics / metrics_recompute（T3-F2）；
+    - hot_snapshot / hot_backfill（T4-F1）：热榜快照与缺失槽位补采；
+    - hot_words_compute（T4-F3）：赛道热词周报计算（每周一为上一完整周入队，或手动重算指定赛道/周）；
+    - work_transcript / work_analysis（T5）：本地 Whisper 转写与爆款拆解（按需 API 入队，无定时 tick）；
+    - 其余 job_type（comment_sync 等）由 T6 模块实现后在此追加注册；
       调度器按 handler 存在与否自动启用对应定时 tick。
     """
     from app.accounts.handler import account_snapshot_handler, account_sync_handler
+    from app.analysis.handler import work_analysis_handler, work_transcript_handler
     from app.groups.handler import group_recompute_handler
-    from app.works.handler import work_detail_handler, work_discover_handler, work_snapshot_handler
+    from app.trends.handler import hot_backfill_handler, hot_snapshot_handler, hot_words_compute_handler
+    from app.works.handler import (
+        metrics_recompute_handler,
+        work_detail_handler,
+        work_discover_handler,
+        work_metrics_handler,
+        work_snapshot_handler,
+    )
 
     registry.register("account_sync", account_sync_handler)
     registry.register("group_recompute", group_recompute_handler)
@@ -94,6 +105,13 @@ def register_default_handlers(registry: HandlerRegistry) -> None:
     registry.register("work_discover", work_discover_handler)
     registry.register("work_detail", work_detail_handler)
     registry.register("work_snapshot", work_snapshot_handler)
+    registry.register("work_metrics", work_metrics_handler)
+    registry.register("metrics_recompute", metrics_recompute_handler)
+    registry.register("hot_snapshot", hot_snapshot_handler)
+    registry.register("hot_backfill", hot_backfill_handler)
+    registry.register("hot_words_compute", hot_words_compute_handler)
+    registry.register("work_transcript", work_transcript_handler)
+    registry.register("work_analysis", work_analysis_handler)
 
 
 __all__ = [

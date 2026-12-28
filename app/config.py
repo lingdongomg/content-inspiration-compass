@@ -40,6 +40,22 @@ class Settings(BaseSettings):
     # None 表示未通过 env 显式设置 → 回落 app_settings 表 / 代码默认值
     llm_daily_token_limit: int | None = None
 
+    # T5 转写与拆解（本地 faster-whisper / LLM 调用超时）
+    transcript_model: str = "small"
+    transcript_device: str = "cpu"
+    transcript_compute_type: str = "int8"
+    transcript_max_media_mb: int = 200
+    llm_timeout_sec: float = 60.0
+
+    # 指标阈值（T3-F2；默认值与 app/metrics/thresholds.py 保持一致，可通过环境变量覆盖）
+    metrics_version: int = 1
+    metrics_pool_window_days: int = 90
+    metrics_min_pool_sample: int = 30
+    metrics_viral_threshold: float = 90.0
+    metrics_low_fan_viral_threshold: float = 95.0
+    metrics_low_fan_followers: int = 50_000
+    metrics_rising_threshold: float = 95.0
+
     log_level: str = "INFO"
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
 
@@ -68,6 +84,21 @@ class Settings(BaseSettings):
             raise ValueError("COLLECTOR_BURST_CAPACITY must be >= 1")
         if self.collector_refill_per_sec <= 0:
             raise ValueError("COLLECTOR_REFILL_PER_SEC must be > 0")
+        if self.metrics_version < 1:
+            raise ValueError("METRICS_VERSION must be >= 1")
+        if self.metrics_pool_window_days < 1:
+            raise ValueError("METRICS_POOL_WINDOW_DAYS must be >= 1")
+        if self.metrics_min_pool_sample < 2:
+            raise ValueError("METRICS_MIN_POOL_SAMPLE must be >= 2")
+        for name, value in (
+            ("METRICS_VIRAL_THRESHOLD", self.metrics_viral_threshold),
+            ("METRICS_LOW_FAN_VIRAL_THRESHOLD", self.metrics_low_fan_viral_threshold),
+            ("METRICS_RISING_THRESHOLD", self.metrics_rising_threshold),
+        ):
+            if not 0 <= value <= 100:
+                raise ValueError(f"{name} must be within 0..100")
+        if self.metrics_low_fan_followers < 1:
+            raise ValueError("METRICS_LOW_FAN_FOLLOWERS must be >= 1")
         return self
 
     @property

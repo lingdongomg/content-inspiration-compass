@@ -15,7 +15,7 @@
 | 需求与方案冻结（PRD v0.2） | ✅ 完成 |
 | W1 采集源验证方案 + 本地数据栈 / 25 张表 / 探测脚本 | ✅ 完成（`w1/`） |
 | SDD 规格与任务树（OpenSpec） | ✅ 已就绪（`openspec/`） |
-| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座、T1 采集底座、T2 账号资产库已完成；T3 作品库与指标进行中（T3-F1 作品发现与快照追踪已完成）；见任务清单 |
+| P0 产品开发（T0–T9） | 🚧 进行中：T0 工程底座、T2 账号资产库已完成；T1 采集底座完成 F1–F4（F5 导入通道、F6 任务中心待做）；T3 作品库与指标完成 F1–F5；T4 榜单全部完成 F1–F5（平台热榜快照与看板、自建榜四榜、赛道热词周报、关键词/订阅词命中高亮、榜单与热词一键转灵感）；T5–T9 待开始；见任务清单 |
 
 任务进度、勾选状态以 [`openspec/changes/tracklens-product/tasks.md`](openspec/changes/tracklens-product/tasks.md) 为准。
 
@@ -64,13 +64,13 @@ curl http://127.0.0.1:8100/api/health   # {"status":"ok","service":"api","versio
 
 | 服务 | 地址 | 说明 |
 |---|---|---|
-| Web 工作台 | http://127.0.0.1:3000 | 前端基座 + `/accounts` 账号池列表/筛选/批量操作/CSV 导出、添加与自动建档、角色/状态/备注、标签与内容形式确认、静态/智能分组、`/accounts/[id]` 画像卡（T2-F1…F6）已可用；填写 `COLLECTOR_API_KEY` 后粘贴抖音主页链接即可建档并查看最近作品与画像卡 |
+| Web 工作台 | http://127.0.0.1:3000 | 前端基座 + `/accounts` 账号池列表/筛选/批量操作/CSV 导出、添加与自动建档、角色/状态/备注、标签与内容形式确认、静态/智能分组、`/accounts/[id]` 画像卡（T2-F1…F6）；`/works` 作品库列表（卡片/表格、多维筛选、排序、分页）与 `/works/[id]` 作品详情（指标、快照曲线、收藏/拆解标记、一键转灵感）（T3-F1…F5）；`/trends` 榜单页（自建榜：起飞榜 / 低粉爆款榜 / 高互动榜 / 神评榜，支持赛道与分组筛选；赛道热词周报：Top 热词、环比、新词、示例作品与一键转灵感；关键词与订阅词：热榜/热词命中高亮、订阅词 CRUD、赛道关键词编辑与近 24h 命中提示；平台热榜：48 个半小时槽位、缺采标注、批次条目、补采入口；热榜条目/自建榜作品/热词均可一键转灵感并回溯来源）（T4-F1…F5）；填写 `COLLECTOR_API_KEY` 后粘贴抖音主页链接即可建档并查看最近作品与画像卡 |
 | API | http://127.0.0.1:8100 | 健康检查 `/api/health`（FastAPI 文档 `/docs`） |
 | PostgreSQL 16 + pgvector | 127.0.0.1:5433 | 用户/库 `tracklens`，本地默认密码见 `.env.example` |
-| Redis | 127.0.0.1:6380 | 任务队列与缓存（T1 起使用） |
+| Redis | 127.0.0.1:6380 | 健康检查用（任务队列在 PostgreSQL，不依赖 Redis 存任务） |
 | 采集器（外部） | `host.docker.internal:8000` | 不在本 compose 内；按 [采集器部署说明](docs/collector-setup.md) 部署并导入登录态，产品侧在 `.env` 填 `COLLECTOR_API_KEY` |
 
-> 注意：W1 基础栈（`w1/compose`）与产品栈端口相同，不要同时启动；使用产品栈前先停 W1 栈（`cd w1/compose && docker compose down`）。业务功能尚未上线，进度以任务清单为准。
+> 注意：W1 基础栈（`w1/compose`）与产品栈端口相同，不要同时启动；使用产品栈前先停 W1 栈（`cd w1/compose && docker compose down`）。账号资产库与作品库（采集→指标→列表→详情→转灵感）已可用；榜单 / 评论洞察 / 灵感选题看板 / 我的账号 / 任务中心仍为占位页，进度以任务清单为准。
 >
 > api 容器启动时会自动执行数据库迁移（`app/migrations/`，SQL-first，记录在 `schema_migrations`）；也可手动执行 `docker exec tracklens-api python -m app.migrate status` 查看迁移状态。
 
