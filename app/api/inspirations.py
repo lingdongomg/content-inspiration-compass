@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import db
@@ -25,8 +26,96 @@ class InspirationCreateRequest(BaseModel):
     tags: list[str] | None = Field(default=None, max_length=20)
 
 
+class InspirationUpdateRequest(BaseModel):
+    excerpt: str | None = Field(default=None, max_length=2000)
+    insight_type: Literal["topic", "hook", "structure", "golden_line", "demand", "counter_example", "other"] | None = None
+    my_judgment: str | None = Field(default=None, max_length=1000)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    track_id: str | None = None
+    status: Literal["new", "evaluated", "adopted", "dropped"] | None = None
+
+
+class InspirationBatchDeleteRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
 def _connect(request: Request):
     return db.connect(request.app.state.settings.database_url, connect_timeout=3)
+
+
+def _parse_inspiration_id(raw: str) -> str:
+    try:
+        return str(uuid.UUID(raw))
+    except (ValueError, AttributeError, TypeError):
+        raise not_found("inspiration", raw) from None
+
+
+@router.get("")
+def list_inspirations(
+    request: Request,
+    status: str | None = Query(default=None),
+    insight_type: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    track_id: str | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    """灵感库列表（状态 / 洞察类型 / 标签 / 赛道 / 来源类型 / 关键词 + 分页）。"""
+    with _connect(request) as conn:
+        try:
+            return inspiration_service.list_inspirations(
+                conn,
+                status=status,
+                insight_type=insight_type,
+                tag=tag,
+                track_id=track_id,
+                source_type=source_type,
+                q=q,
+                page=page,
+                page_size=page_size,
+            )
+        except inspiration_service.InspirationValidationError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.post("/batch-delete")
+def batch_delete_inspirations(payload: InspirationBatchDeleteRequest, request: Request) -> dict:
+    """批量删除已放弃（status=dropped）的灵感卡；其余状态与不存在的 id 跳过并返回原因。"""
+    with _connect(request) as conn:
+        try:
+            return inspiration_service.batch_delete_inspirations(conn, payload.ids)
+        except inspiration_service.InspirationValidationError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.get("/{inspiration_id}")
+def get_inspiration(inspiration_id: str, request: Request) -> dict:
+    """灵感卡详情（含来源解析与已关联选题）。"""
+    normalized = _parse_inspiration_id(inspiration_id)
+    with _connect(request) as conn:
+        card = inspiration_service.get_inspiration_detail(conn, normalized)
+    if card is None:
+        raise not_found("inspiration", inspiration_id)
+    return card
+
+
+@router.patch("/{inspiration_id}")
+def update_inspiration(inspiration_id: str, payload: InspirationUpdateRequest, request: Request) -> dict:
+    """编辑灵感卡（摘录 / 类型 / 判断 / 标签 / 赛道 / 状态）；状态变化写 activity_logs。"""
+    normalized = _parse_inspiration_id(inspiration_id)
+    patch = payload.model_dump(exclude_unset=True)
+    if not patch:
+        raise bad_request("没有可更新的字段")
+    with _connect(request) as conn:
+        try:
+            updated = inspiration_service.update_inspiration(conn, normalized, patch)
+        except inspiration_service.InspirationValidationError as exc:
+            raise bad_request(str(exc)) from None
+    if updated is None:
+        raise not_found("inspiration", inspiration_id)
+    return updated
 
 
 @router.post("")

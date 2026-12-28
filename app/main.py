@@ -20,6 +20,7 @@ from app.api import jobs as jobs_api
 from app.api import keywords as keywords_api
 from app.api import metrics as metrics_api
 from app.api import tags as tags_api
+from app.api import topics as topics_api
 from app.api import trend_boards as trend_boards_api
 from app.api import trends as trends_api
 from app.api import works as works_api
@@ -66,6 +67,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(analysis_api.router)
     app.include_router(imports_api.router)
     app.include_router(jobs_api.router)
+    app.include_router(topics_api.router)
+    app.include_router(topics_api.my_works_router)
     return app
 
 

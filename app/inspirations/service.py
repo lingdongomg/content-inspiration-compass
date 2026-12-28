@@ -328,12 +328,242 @@ def create_work_inspiration(
     return card
 
 
+INSPIRATION_STATUSES = ("new", "evaluated", "adopted", "dropped")
+INSPIRATION_PAGE_MAX = 100
+
+
+def _log_entity(conn: Any, entity_id: str, action: str, detail: dict[str, Any], now: datetime | None = None) -> None:
+    import json
+
+    current = now or datetime.now(timezone.utc)
+    conn.execute(
+        "INSERT INTO activity_logs (entity_type, entity_id, action, detail, created_at) VALUES ('inspiration', %s, %s, %s::jsonb, %s)",
+        (entity_id, action, json.dumps(detail, ensure_ascii=False), current),
+    )
+
+
+def resolve_source_brief(conn: Any, source_type: str, source_id: str | None) -> dict[str, Any] | None:
+    """来源卡片的可读摘要（标题 + 站内/站外跳转链接）；来源已被删除或 manual 时返回 None。"""
+    if not source_id:
+        return None
+    if source_type == "work":
+        row = conn.execute(
+            "SELECT id::text, title, description, platform_work_id FROM works WHERE id::text = %s", (source_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return {"type": "work", "label": "作品", "title": row[1] or row[2] or row[3], "href": f"/works/{row[0]}", "external": False}
+    if source_type == "comment":
+        row = conn.execute(
+            "SELECT c.id::text, c.content, c.work_id::text FROM comments c WHERE c.id::text = %s", (source_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return {"type": "comment", "label": "评论", "title": (row[1] or "")[:120], "href": f"/works/{row[2]}", "external": False}
+    if source_type == "hot_item":
+        row = conn.execute("SELECT id::text, title, item_url FROM hot_items WHERE id::text = %s", (source_id,)).fetchone()
+        if row is None:
+            return None
+        return {"type": "hot_item", "label": "热榜", "title": row[1], "href": row[2] or "/trends?tab=hot", "external": bool(row[2])}
+    if source_type == "hot_word":
+        row = conn.execute("SELECT word FROM hot_words WHERE word = %s ORDER BY stat_week DESC LIMIT 1", (source_id,)).fetchone()
+        if row is None:
+            return None
+        return {"type": "hot_word", "label": "热词", "title": row[0], "href": f"/trends?tab=words&word={quote(row[0])}", "external": False}
+    return None
+
+
+def _enrich_card(conn: Any, card: dict[str, Any]) -> dict[str, Any]:
+    enriched = dict(card)
+    enriched["source_resolved"] = resolve_source_brief(conn, card["source_type"], card.get("source_id"))
+    return enriched
+
+
+def get_inspiration_detail(conn: Any, inspiration_id: str) -> dict[str, Any] | None:
+    card = get_inspiration(conn, inspiration_id)
+    if card is None:
+        return None
+    enriched = _enrich_card(conn, card)
+    topic_rows = conn.execute(
+        """
+        SELECT t.id::text, t.title_candidates[1], t.status
+        FROM topic_sources ts JOIN topics t ON t.id = ts.topic_id
+        WHERE ts.inspiration_id = %s
+        ORDER BY t.created_at DESC
+        """,
+        (inspiration_id,),
+    ).fetchall()
+    enriched["topics"] = [{"id": r[0], "title": r[1], "status": r[2]} for r in topic_rows]
+    return enriched
+
+
+def list_inspirations(
+    conn: Any,
+    *,
+    status: str | None = None,
+    insight_type: str | None = None,
+    tag: str | None = None,
+    track_id: str | None = None,
+    source_type: str | None = None,
+    q: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """灵感库列表：按状态 / 洞察类型 / 标签 / 赛道 / 来源类型 / 关键词筛选 + 分页。"""
+    if status and status not in INSPIRATION_STATUSES:
+        raise InspirationValidationError(f"不支持的 status：{status!r}（允许：{', '.join(INSPIRATION_STATUSES)}）")
+    if insight_type and insight_type not in ALLOWED_INSIGHT_TYPES:
+        raise InspirationValidationError(f"不支持的 insight_type：{insight_type!r}")
+    if source_type and source_type not in ALLOWED_SOURCE_TYPES:
+        raise InspirationValidationError(f"不支持的 source_type：{source_type!r}")
+    if page < 1 or page_size < 1 or page_size > INSPIRATION_PAGE_MAX:
+        raise InspirationValidationError(f"page 需 ≥1，page_size 需在 1–{INSPIRATION_PAGE_MAX} 之间")
+    conditions: list[str] = []
+    params: list[Any] = []
+    if status:
+        conditions.append("status = %s")
+        params.append(status)
+    if insight_type:
+        conditions.append("insight_type = %s")
+        params.append(insight_type)
+    if source_type:
+        conditions.append("source_type = %s")
+        params.append(source_type)
+    if tag:
+        conditions.append("%s = ANY(tags)")
+        params.append(tag.strip())
+    if track_id:
+        try:
+            normalized_track = str(uuid.UUID(str(track_id)))
+        except (ValueError, AttributeError, TypeError):
+            raise InspirationValidationError(f"track_id 不是合法 UUID：{track_id!r}") from None
+        conditions.append("track_id = %s")
+        params.append(normalized_track)
+    if q and q.strip():
+        conditions.append("(excerpt ILIKE %s OR my_judgment ILIKE %s)")
+        like = f"%{q.strip()}%"
+        params.extend([like, like])
+    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    total = int(conn.execute(f"SELECT count(*) FROM inspirations {where_sql}", params).fetchone()[0])
+    rows = conn.execute(
+        f"SELECT {_CARD_COLUMNS} FROM inspirations {where_sql} ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+        [*params, page_size, (page - 1) * page_size],
+    ).fetchall()
+    items = [_enrich_card(conn, _row_to_card(row)) for row in rows]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size if total else 0,
+    }
+
+
+def update_inspiration(
+    conn: Any,
+    inspiration_id: str,
+    patch: dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """部分更新灵感卡（摘录/类型/判断/标签/赛道/状态）；状态变更写 activity_logs(from→to)。"""
+    current = now or datetime.now(timezone.utc)
+    existing = get_inspiration(conn, inspiration_id)
+    if existing is None:
+        return None
+    fields: dict[str, Any] = {}
+    if "excerpt" in patch:
+        fields["excerpt"] = _clean_text(patch.get("excerpt"), field="excerpt", max_len=MAX_EXCERPT_LEN)
+    if "insight_type" in patch:
+        value = patch.get("insight_type")
+        if value not in ALLOWED_INSIGHT_TYPES:
+            raise InspirationValidationError(f"不支持的灵感类型：{value!r}")
+        fields["insight_type"] = value
+    if "my_judgment" in patch:
+        fields["my_judgment"] = _clean_text(patch.get("my_judgment"), field="my_judgment", max_len=MAX_JUDGMENT_LEN)
+    if "tags" in patch:
+        fields["tags"] = _clean_tags(patch.get("tags") or [])
+    if "track_id" in patch:
+        cleaned = _clean_track_id(patch.get("track_id"))
+        if cleaned is not None:
+            if conn.execute("SELECT 1 FROM tracks WHERE id = %s", (cleaned,)).fetchone() is None:
+                raise InspirationValidationError(f"track_id 不存在：{patch.get('track_id')}")
+        fields["track_id"] = cleaned
+    status_changed: tuple[str, str] | None = None
+    if "status" in patch:
+        new_status = patch.get("status")
+        if new_status not in INSPIRATION_STATUSES:
+            raise InspirationValidationError(f"不支持的状态：{new_status!r}（允许：{', '.join(INSPIRATION_STATUSES)}）")
+        if new_status != existing["status"]:
+            status_changed = (existing["status"], new_status)
+        fields["status"] = new_status
+    if not fields:
+        raise InspirationValidationError("没有可更新的字段")
+
+    with conn.transaction():
+        assignments = [f"{key} = %s" for key in fields]
+        params = list(fields.values())
+        assignments.append("updated_at = %s")
+        params.extend([current, inspiration_id])
+        conn.execute(f"UPDATE inspirations SET {', '.join(assignments)} WHERE id = %s", params)
+        if status_changed is not None:
+            _log_entity(conn, inspiration_id, "status_changed", {"from": status_changed[0], "to": status_changed[1]}, current)
+        other_keys = sorted(key for key in fields if key != "status")
+        if other_keys:
+            _log_entity(conn, inspiration_id, "updated", {"fields": other_keys}, current)
+    return get_inspiration_detail(conn, inspiration_id)
+
+
+def batch_delete_inspirations(conn: Any, ids: Iterable[Any]) -> dict[str, Any]:
+    """批量删除灵感卡：仅删除状态为 dropped 的卡片；非 dropped 与不存在的 id 跳过并返回原因。"""
+    normalized: list[str] = []
+    for raw in ids:
+        try:
+            item = str(uuid.UUID(str(raw)))
+        except (ValueError, AttributeError, TypeError):
+            raise InspirationValidationError(f"包含非法 UUID：{raw!r}") from None
+        if item not in normalized:
+            normalized.append(item)
+    if not normalized:
+        raise InspirationValidationError("ids 不能为空")
+    rows = conn.execute("SELECT id::text, status FROM inspirations WHERE id::text = ANY(%s)", (normalized,)).fetchall()
+    status_map = {row[0]: row[1] for row in rows}
+    deleted_ids = [item for item in normalized if status_map.get(item) == "dropped"]
+    skipped = [
+        {"id": item, "status": status_map[item]}
+        for item in normalized
+        if item in status_map and status_map[item] != "dropped"
+    ]
+    not_found_ids = [item for item in normalized if item not in status_map]
+    if deleted_ids:
+        with conn.transaction():
+            conn.execute("DELETE FROM inspirations WHERE id::text = ANY(%s) AND status = 'dropped'", (deleted_ids,))
+            for item in deleted_ids:
+                conn.execute(
+                    "INSERT INTO activity_logs (entity_type, entity_id, action, detail) VALUES ('inspiration', %s, 'deleted', '{}'::jsonb)",
+                    (item,),
+                )
+    return {
+        "requested": len(normalized),
+        "deleted": len(deleted_ids),
+        "deleted_ids": deleted_ids,
+        "skipped": skipped,
+        "not_found": not_found_ids,
+    }
+
+
 __all__ = [
     "ALLOWED_SOURCE_TYPES",
     "ALLOWED_INSIGHT_TYPES",
+    "INSPIRATION_STATUSES",
     "InspirationValidationError",
     "InspirationSourceNotFound",
     "get_inspiration",
+    "get_inspiration_detail",
+    "list_inspirations",
     "create_inspiration",
     "create_work_inspiration",
+    "update_inspiration",
+    "batch_delete_inspirations",
+    "resolve_source_brief",
 ]

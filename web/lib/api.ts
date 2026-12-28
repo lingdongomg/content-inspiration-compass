@@ -1761,3 +1761,234 @@ export function importDataFile(kind: string, file: File): Promise<ImportResult> 
     { timeoutMs: 60_000 },
   );
 }
+
+// --------------------------------------------------------------------------- 灵感与选题（T7）
+
+export type InspirationStatus = "new" | "evaluated" | "adopted" | "dropped";
+export type InspirationInsightType = "topic" | "hook" | "structure" | "golden_line" | "demand" | "counter_example" | "other";
+export type InspirationSourceType = "work" | "comment" | "hot_item" | "hot_word" | "manual";
+
+export interface InspirationSourceResolved {
+  type: string;
+  label: string;
+  title: string;
+  href: string;
+  external: boolean;
+}
+
+export interface InspirationRecord {
+  id: string;
+  source_type: InspirationSourceType;
+  source_id: string | null;
+  source_url: string | null;
+  excerpt: string | null;
+  insight_type: InspirationInsightType;
+  my_judgment: string | null;
+  track_id: string | null;
+  tags: string[];
+  status: InspirationStatus;
+  created_at: string;
+  updated_at: string;
+  source_resolved: InspirationSourceResolved | null;
+  topics?: { id: string; title: string | null; status: string }[];
+}
+
+export interface InspirationListResult {
+  items: InspirationRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
+export interface InspirationListQuery {
+  status?: InspirationStatus | "";
+  insight_type?: string;
+  source_type?: string;
+  tag?: string;
+  q?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export function listInspirations(query: InspirationListQuery = {}): Promise<InspirationListResult> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  if (query.insight_type) params.set("insight_type", query.insight_type);
+  if (query.source_type) params.set("source_type", query.source_type);
+  if (query.tag) params.set("tag", query.tag);
+  if (query.q) params.set("q", query.q);
+  if (query.page) params.set("page", String(query.page));
+  if (query.page_size) params.set("page_size", String(query.page_size));
+  const qs = params.toString();
+  return apiFetch<InspirationListResult>(`/api/inspirations${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function getInspiration(id: string): Promise<InspirationRecord> {
+  return apiFetch<InspirationRecord>(`/api/inspirations/${encodeURIComponent(id)}`, {}, { timeoutMs: 10_000 });
+}
+
+export interface InspirationPatch {
+  excerpt?: string | null;
+  insight_type?: InspirationInsightType;
+  my_judgment?: string | null;
+  tags?: string[];
+  track_id?: string | null;
+  status?: InspirationStatus;
+}
+
+export function updateInspiration(id: string, patch: InspirationPatch): Promise<InspirationRecord> {
+  return apiFetch<InspirationRecord>(`/api/inspirations/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export interface InspirationBatchDeleteResult {
+  requested: number;
+  deleted: number;
+  deleted_ids: string[];
+  skipped: { id: string; status: string }[];
+  not_found: string[];
+}
+
+export function batchDeleteInspirations(ids: string[]): Promise<InspirationBatchDeleteResult> {
+  return apiFetch<InspirationBatchDeleteResult>("/api/inspirations/batch-delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export type TopicStatus = "backlog" | "planned" | "scripting" | "published" | "reviewed" | "dropped";
+
+export interface TopicItem {
+  id: string;
+  title_candidates: string[];
+  angle: string | null;
+  audience: string | null;
+  expected_highlight: string | null;
+  reference_work_ids: string[];
+  status: TopicStatus;
+  status_label: string;
+  planned_date: string | null;
+  published_at: string | null;
+  my_work_id: string | null;
+  track_id: string | null;
+  created_at: string;
+  updated_at: string;
+  allowed_transitions: TopicStatus[];
+  allowed_transitions_labels: string[];
+  inspiration_count?: number;
+  my_work_count?: number;
+}
+
+export interface TopicReferenceWork {
+  id: string;
+  title: string;
+  platform_work_id: string;
+  href: string;
+}
+
+export interface TopicMyWork {
+  id: string;
+  title: string | null;
+  platform_work_id: string | null;
+  publish_time: string | null;
+  play_count: number | null;
+  digg_count: number | null;
+}
+
+export interface TopicActivity {
+  id: number;
+  action: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TopicDetail extends TopicItem {
+  inspirations: InspirationRecord[];
+  reference_works: TopicReferenceWork[];
+  my_works: TopicMyWork[];
+  my_works_warning: string | null;
+  activities: TopicActivity[];
+}
+
+export interface TopicBoardColumn {
+  status: TopicStatus;
+  label: string;
+  terminal: boolean;
+  items: TopicItem[];
+  count: number;
+}
+
+export interface TopicBoardResult {
+  columns: TopicBoardColumn[];
+  transitions: Record<TopicStatus, TopicStatus[]>;
+  generated_at: string;
+}
+
+export interface TopicCreateInput {
+  title_candidates: string[];
+  angle?: string;
+  audience?: string;
+  expected_highlight?: string;
+  inspiration_ids?: string[];
+  reference_work_ids?: string[];
+}
+
+export interface TopicPatch {
+  title_candidates?: string[];
+  angle?: string | null;
+  audience?: string | null;
+  expected_highlight?: string | null;
+  my_work_ids?: string[];
+  inspiration_ids?: string[];
+}
+
+export function createTopic(input: TopicCreateInput): Promise<TopicDetail> {
+  return apiFetch<TopicDetail>("/api/topics", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function getTopicBoard(): Promise<TopicBoardResult> {
+  return apiFetch<TopicBoardResult>("/api/topics/board", {}, { timeoutMs: 10_000 });
+}
+
+export function getTopic(id: string): Promise<TopicDetail> {
+  return apiFetch<TopicDetail>(`/api/topics/${encodeURIComponent(id)}`, {}, { timeoutMs: 10_000 });
+}
+
+export function updateTopic(id: string, patch: TopicPatch): Promise<TopicDetail> {
+  return apiFetch<TopicDetail>(`/api/topics/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+}
+
+export interface TopicTransitionResult {
+  topic: TopicDetail;
+  warning: string | null;
+}
+
+export function transitionTopic(
+  id: string,
+  toStatus: TopicStatus,
+  options: { my_work_id?: string; my_work_ids?: string[]; published_at?: string } = {},
+): Promise<TopicTransitionResult> {
+  return apiFetch<TopicTransitionResult>(`/api/topics/${encodeURIComponent(id)}/transition`, {
+    method: "POST",
+    body: JSON.stringify({ to_status: toStatus, ...options }),
+  });
+}
+
+export interface MyWorkOption {
+  id: string;
+  account_id: string;
+  account_nickname: string | null;
+  title: string | null;
+  platform_work_id: string | null;
+  publish_time: string | null;
+  play_count: number | null;
+  digg_count: number | null;
+  source: string;
+}
+
+export function listMyWorkOptions(): Promise<{ items: MyWorkOption[]; total: number }> {
+  return apiFetch("/api/my-works", {}, { timeoutMs: 10_000 });
+}

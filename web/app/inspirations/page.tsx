@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { InspirationsWorkspace } from "@/components/inspirations/InspirationsWorkspace";
 
 export default function InspirationsPage() {
-  return <ModulePlaceholder navKey="inspirations" />;
+  return <InspirationsWorkspace />;
 }
