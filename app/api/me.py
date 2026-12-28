@@ -1,0 +1,226 @@
+"""我的账号复盘路由（T8-F1–F5）：绑定/概览、我的作品导入与维护、快照/超预期、对标分位、归因标签。"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, File, Query, Request, Response, UploadFile
+from pydantic import BaseModel, Field
+
+from app import db
+from app.errors import AppError, bad_request, not_found
+from app.imports import service as import_service
+from app.me import service as me_service
+
+router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+class MeBindRequest(BaseModel):
+    account_id: str = Field(min_length=1, max_length=64)
+
+
+class MyWorkCreateRequest(BaseModel):
+    share_url: str | None = Field(default=None, max_length=1000)
+    platform_work_id: str | None = Field(default=None, max_length=64)
+    title: str = Field(min_length=1, max_length=500)
+    publish_time: Any = None
+    duration_sec: Any = None
+    play_count: Any = None
+    digg_count: Any = None
+    comment_count: Any = None
+    collect_count: Any = None
+    share_count: Any = None
+    follower_gain: Any = None
+    completion_rate: Any = None
+    avg_watch_sec: Any = None
+    bounce_2s_rate: Any = None
+    attribution_tags: list[str] | None = Field(default=None, max_length=20)
+
+
+class MyWorkUpdateRequest(BaseModel):
+    title: str | None = None
+    publish_time: Any = None
+    duration_sec: Any = None
+    play_count: Any = None
+    digg_count: Any = None
+    comment_count: Any = None
+    collect_count: Any = None
+    share_count: Any = None
+    follower_gain: Any = None
+    completion_rate: Any = None
+    avg_watch_sec: Any = None
+    bounce_2s_rate: Any = None
+    attribution_tags: list[str] | None = Field(default=None, max_length=20)
+
+
+class SnapshotCreateRequest(BaseModel):
+    stage: Literal["2h", "24h", "72h", "7d", "manual", "import"] = "manual"
+    captured_at: str | None = None
+    play_count: Any = None
+    digg_count: Any = None
+    comment_count: Any = None
+    collect_count: Any = None
+    share_count: Any = None
+    follower_gain: Any = None
+    completion_rate: Any = None
+
+
+def _connect(request: Request):
+    return db.connect(request.app.state.settings.database_url, connect_timeout=3)
+
+
+@router.get("/overview")
+def me_overview(request: Request) -> dict:
+    """我的账号概览（账号资料/工作指标概览/来源状态/基线分布）；未绑定时返回引导提示。"""
+    with _connect(request) as conn:
+        return me_service.get_overview(conn)
+
+
+@router.post("/bind")
+def me_bind(payload: MeBindRequest, request: Request) -> dict:
+    """将账号设为我的账号（role=me，原 me 账号自动降为 benchmark），返回概览。"""
+    with _connect(request) as conn:
+        try:
+            return me_service.bind_me_account(conn, payload.account_id)
+        except me_service.NotFoundError as exc:
+            raise not_found("account", payload.account_id) from None
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.post("/unbind")
+def me_unbind(request: Request) -> dict:
+    """解绑我的账号：role 改回 benchmark，不删除任何历史作品/对标数据。"""
+    with _connect(request) as conn:
+        return me_service.unbind_me_account(conn)
+
+
+@router.get("/works/template")
+def my_works_template() -> Response:
+    """我的作品导入模板 CSV（UTF-8 BOM，表头 + 示例行）。"""
+    content = ("\ufeff" + me_service.template_csv()).encode("utf-8")
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="tracklens_my_works_template.csv"'},
+    )
+
+
+@router.get("/works")
+def my_works_list(
+    request: Request,
+    attribution_tag: str | None = Query(default=None, max_length=30),
+    baseline_state: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    """我的作品列表（归因标签 / 超预期判定 / 来源 / 关键词筛选 + 分页）。"""
+    with _connect(request) as conn:
+        try:
+            return me_service.list_my_works(
+                conn, attribution_tag=attribution_tag, baseline_state=baseline_state, source=source, q=q, page=page, page_size=page_size
+            )
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.post("/works", status_code=201)
+def my_works_create(payload: MyWorkCreateRequest, request: Request) -> dict:
+    """手动新建我的作品（source=manual）；自动关联/创建 works 行并重算判定。"""
+    with _connect(request) as conn:
+        try:
+            return me_service.create_my_work(conn, payload.model_dump())
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.post("/works/import")
+async def my_works_import(request: Request, file: UploadFile = File(...)) -> dict:
+    """导入我的作品（CSV/XLSX）：整批校验（任一行错误整批拒绝 + 行级错误），按 (账号, 作品ID) 幂等 upsert。"""
+    raw = await file.read(me_service.MAX_FILE_BYTES + 1)
+    with _connect(request) as conn:
+        try:
+            return me_service.import_my_works(conn, filename=file.filename or "", data=raw)
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+        except import_service.ImportFileError as exc:
+            raise AppError("IMPORT_FILE_INVALID", str(exc), status_code=400, details={"kind": "my_works"}) from None
+        except import_service.ImportValidationError as exc:
+            raise AppError(
+                "IMPORT_VALIDATION_FAILED", str(exc), status_code=422, details=exc.to_details()
+            ) from None
+
+
+@router.get("/works/{work_id}")
+def my_works_detail(work_id: str, request: Request) -> dict:
+    """我的作品详情（含快照、T+1/3/7 时间线、超预期判定、归因标签与关联 works 行）。"""
+    with _connect(request) as conn:
+        try:
+            detail = me_service.get_my_work_detail(conn, work_id)
+        except me_service.NotFoundError:
+            raise not_found("my_work", work_id) from None
+    if detail is None:
+        raise not_found("my_work", work_id)
+    return detail
+
+
+@router.patch("/works/{work_id}")
+def my_works_update(work_id: str, payload: MyWorkUpdateRequest, request: Request) -> dict:
+    """编辑我的作品字段与归因标签；数值/标签更新后自动重算超预期判定。"""
+    patch = payload.model_dump(exclude_unset=True)
+    if not patch:
+        raise bad_request("没有可更新的字段")
+    with _connect(request) as conn:
+        try:
+            return me_service.update_my_work(conn, work_id, patch)
+        except me_service.NotFoundError:
+            raise not_found("my_work", work_id) from None
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.delete("/works/{work_id}")
+def my_works_delete(work_id: str, request: Request) -> dict:
+    with _connect(request) as conn:
+        try:
+            return me_service.delete_my_work(conn, work_id)
+        except me_service.NotFoundError:
+            raise not_found("my_work", work_id) from None
+
+
+@router.post("/works/{work_id}/snapshots", status_code=201)
+def my_work_snapshot(work_id: str, payload: SnapshotCreateRequest, request: Request) -> dict:
+    """记录阶段快照（2h/24h/72h/7d 每阶段一条最新；manual/import 追加）；同步刷新超预期判定。"""
+    with _connect(request) as conn:
+        try:
+            return me_service.add_snapshot(conn, work_id, payload.model_dump())
+        except me_service.NotFoundError:
+            raise not_found("my_work", work_id) from None
+        except me_service.MeError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@router.post("/works/{work_id}/baseline/recompute")
+def my_work_baseline_recompute(work_id: str, request: Request) -> dict:
+    """手动重算超预期判定（个人近 20 条中位数基线）。"""
+    with _connect(request) as conn:
+        try:
+            evaluation = me_service.recompute_work_baseline(conn, work_id)
+        except me_service.NotFoundError:
+            raise not_found("my_work", work_id) from None
+        return {"work_id": work_id, **evaluation}
+
+
+@router.get("/works/{work_id}/benchmark")
+def my_work_benchmark(work_id: str, request: Request) -> dict:
+    """对标分位对比（同平台/近 90 天/同赛道已采作品池；样本不足 30 标注「样本不足」不给分位）。"""
+    with _connect(request) as conn:
+        try:
+            result = me_service.get_benchmark(conn, work_id)
+        except me_service.NotFoundError:
+            raise not_found("my_work", work_id) from None
+    if result is None:
+        raise not_found("my_work", work_id)
+    return result

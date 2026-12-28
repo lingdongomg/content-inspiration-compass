@@ -19,6 +19,7 @@ from app.api import imports as imports_api
 from app.api import inspirations as inspirations_api
 from app.api import jobs as jobs_api
 from app.api import keywords as keywords_api
+from app.api import me as me_api
 from app.api import metrics as metrics_api
 from app.api import tags as tags_api
 from app.api import topics as topics_api
@@ -72,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(topics_api.my_works_router)
     app.include_router(comments_api.router)
     app.include_router(comments_api.comments_router)
+    app.include_router(me_api.router)
     return app
 
 

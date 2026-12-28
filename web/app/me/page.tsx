@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { MyAccountWorkspace } from "@/components/me/MyAccountWorkspace";
 
 export default function MePage() {
-  return <ModulePlaceholder navKey="me" />;
+  return <MyAccountWorkspace />;
 }

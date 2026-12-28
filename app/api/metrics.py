@@ -71,6 +71,21 @@ def metric_definitions(request: Request) -> dict:
             "ir_follower_floor": thresholds.ir_follower_floor,
         },
         "definitions": list(_DEFINITIONS),
+        "benchmark_pool": {
+            "name": "我的作品对标分位（T8）",
+            "pool": "同平台（抖音）、近 90 天已采作品，排除 role=me 与 dropped 账号；我的账号关联赛道时仅取同赛道账号作品，否则全平台池",
+            "metrics": ["engagement", "interaction_rate"],
+            "percentile": "midrank 百分位：100 × (池内严格小于当前值的作品数 + 0.5 × 池内等于当前值的作品数) ÷ 池样本量",
+            "min_sample": thresholds.min_pool_sample,
+            "window_days": thresholds.pool_window_days,
+            "ir_follower_floor": thresholds.ir_follower_floor,
+            "note": "样本不足 30 条时不给分位与中位数结论，并标注「样本不足」",
+        },
+        "my_work_review": {
+            "baseline": "个人近 20 条其他作品互动量（E）中位数；当前作品取最新 24h 快照互动量（无 24h 快照回退当前互动量）÷ 中位数",
+            "thresholds": {"above": "≥ 1.5", "below": "< 0.7", "on_track": "0.7 ≤ ratio < 1.5", "unknown": "历史作品不足 20 条或中位数为 0"},
+            "stages": ["2h", "24h", "72h", "7d"],
+        },
     }
 
 

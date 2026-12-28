@@ -1073,6 +1073,21 @@ export interface MetricDefinitions {
     ir_follower_floor: number;
   };
   definitions: { key: string; name: string; formula: string }[];
+  benchmark_pool?: {
+    name: string;
+    pool: string;
+    metrics: string[];
+    percentile: string;
+    min_sample: number;
+    window_days: number;
+    ir_follower_floor: number;
+    note: string;
+  };
+  my_work_review?: {
+    baseline: string;
+    thresholds: Record<string, string>;
+    stages: string[];
+  };
 }
 
 export function getMetricDefinitions(): Promise<MetricDefinitions> {
@@ -2199,4 +2214,292 @@ export function updateCommentQuoteMark(commentId: string, quoteMark: "golden_lin
     method: "PATCH",
     body: JSON.stringify({ quote_mark: quoteMark }),
   });
+}
+
+// --------------------------------------------------------------------------- 我的账号复盘（T8）
+
+export type BaselineState = "above" | "on_track" | "below" | "unknown";
+export type MyWorkStage = "2h" | "24h" | "72h" | "7d" | "manual" | "import";
+
+export interface MyWorkBaseline {
+  state: BaselineState;
+  ratio: number | null;
+  median_engagement: number | null;
+  sample_size: number;
+  required_sample: number;
+  numerator: number | null;
+  numerator_source: string | null;
+  hint: string | null;
+}
+
+export interface MyWorkItem {
+  id: string;
+  account_id: string;
+  work_id: string | null;
+  platform_work_id: string | null;
+  title: string | null;
+  publish_time: string | null;
+  duration_sec: number | null;
+  play_count: number | null;
+  digg_count: number | null;
+  comment_count: number | null;
+  collect_count: number | null;
+  share_count: number | null;
+  follower_gain: number | null;
+  completion_rate: number | null;
+  avg_watch_sec: number | null;
+  bounce_2s_rate: number | null;
+  source: "manual" | "import" | "collector" | "official_cli";
+  attribution_tags: string[];
+  baseline_state: BaselineState;
+  baseline_ratio: number | null;
+  baseline_state_label: string;
+  engagement: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MyWorkSnapshot {
+  id: number;
+  captured_at: string;
+  stage: MyWorkStage;
+  stage_label: string;
+  play_count: number | null;
+  digg_count: number | null;
+  comment_count: number | null;
+  collect_count: number | null;
+  share_count: number | null;
+  follower_gain: number | null;
+  completion_rate: number | null;
+  engagement: number | null;
+}
+
+export interface MyWorkTimelineItem {
+  stage: "2h" | "24h" | "72h" | "7d";
+  stage_label: string;
+  recorded: boolean;
+  captured_at: string | null;
+  engagement: number | null;
+  ratio: number | null;
+  state: BaselineState;
+  state_label: string;
+  metrics?: Record<string, number | null>;
+}
+
+export interface MyWorkDetail extends MyWorkItem {
+  snapshots: MyWorkSnapshot[];
+  timeline: MyWorkTimelineItem[];
+  baseline: MyWorkBaseline;
+}
+
+export interface MyOverviewAccount {
+  id: string;
+  platform: string;
+  platform_uid: string;
+  nickname: string | null;
+  avatar_url: string | null;
+  douyin_id: string | null;
+  bio: string | null;
+  followers: number | null;
+  following_count: number | null;
+  total_likes: number | null;
+  works_count: number | null;
+  role: string;
+  status: string;
+  source: string;
+  track_id: string | null;
+  track_name: string | null;
+  last_synced_at: string | null;
+}
+
+export interface MyOverview {
+  account: MyOverviewAccount | null;
+  hint: string | null;
+  attribution_presets: string[];
+  generated_at: string;
+  works: null | {
+    total: number;
+    total_play: number;
+    total_digg: number;
+    total_comment: number;
+    total_collect: number;
+    total_share: number;
+    total_follower_gain: number;
+    avg_completion_rate: number | null;
+    avg_watch_sec: number | null;
+    avg_bounce_2s_rate: number | null;
+    latest_publish_time: string | null;
+    earliest_publish_time: string | null;
+    sources: Record<string, number>;
+    baselines: Record<BaselineState, number>;
+  };
+}
+
+export interface MyWorkBenchmarkMetric {
+  value: number | null;
+  percentile: number | null;
+  median: number | null;
+  above_median: boolean | null;
+  sufficient: boolean;
+}
+
+export interface MyWorkBenchmark {
+  work_id: string;
+  my: {
+    engagement: number | null;
+    interaction_rate: number | null;
+    followers: number;
+    ir_follower_floor: number;
+    play_count: number | null;
+    digg_count: number | null;
+    comment_count: number | null;
+    collect_count: number | null;
+    share_count: number | null;
+  };
+  pool: {
+    name: string;
+    scope: "track" | "platform";
+    track_id: string | null;
+    track_name: string | null;
+    platform: string;
+    window_days: number;
+    since: string;
+    until: string;
+    min_sample: number;
+    sample_size: number;
+    sufficient: boolean;
+    excluded_roles: string[];
+    median_engagement: number | null;
+    median_interaction_rate: number | null;
+    insufficient_hint: string | null;
+  };
+  engagement: MyWorkBenchmarkMetric;
+  interaction_rate: MyWorkBenchmarkMetric;
+  definitions: Record<string, string>;
+  generated_at: string;
+}
+
+export function getMyOverview(): Promise<MyOverview> {
+  return apiFetch<MyOverview>("/api/me/overview", {}, { timeoutMs: 10_000 });
+}
+
+export function bindMeAccount(accountId: string): Promise<MyOverview> {
+  return apiFetch<MyOverview>("/api/me/bind", { method: "POST", body: JSON.stringify({ account_id: accountId }) });
+}
+
+export function unbindMeAccount(): Promise<{ unbound_account_id: string | null; works_preserved: number; message: string }> {
+  return apiFetch("/api/me/unbind", { method: "POST" });
+}
+
+export interface MyWorkListQuery {
+  attribution_tag?: string;
+  baseline_state?: BaselineState | "";
+  source?: string;
+  q?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface MyWorkListResult {
+  items: MyWorkItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  attribution_tags_used?: string[];
+  hint?: string;
+}
+
+export function listMyWorks(query: MyWorkListQuery = {}): Promise<MyWorkListResult> {
+  const params = new URLSearchParams();
+  if (query.attribution_tag) params.set("attribution_tag", query.attribution_tag);
+  if (query.baseline_state) params.set("baseline_state", query.baseline_state);
+  if (query.source) params.set("source", query.source);
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.page) params.set("page", String(query.page));
+  if (query.page_size) params.set("page_size", String(query.page_size));
+  const qs = params.toString();
+  return apiFetch<MyWorkListResult>(`/api/me/works${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function getMyWork(id: string): Promise<MyWorkDetail> {
+  return apiFetch<MyWorkDetail>(`/api/me/works/${encodeURIComponent(id)}`, {}, { timeoutMs: 10_000 });
+}
+
+export interface MyWorkPayload {
+  share_url?: string;
+  platform_work_id?: string;
+  title?: string;
+  publish_time?: string | null;
+  duration_sec?: number | string | null;
+  play_count?: number | string | null;
+  digg_count?: number | string | null;
+  comment_count?: number | string | null;
+  collect_count?: number | string | null;
+  share_count?: number | string | null;
+  follower_gain?: number | string | null;
+  completion_rate?: number | string | null;
+  avg_watch_sec?: number | string | null;
+  bounce_2s_rate?: number | string | null;
+  attribution_tags?: string[];
+}
+
+export function createMyWork(payload: MyWorkPayload): Promise<MyWorkDetail> {
+  return apiFetch<MyWorkDetail>("/api/me/works", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function updateMyWork(id: string, payload: MyWorkPayload): Promise<MyWorkDetail> {
+  return apiFetch<MyWorkDetail>(`/api/me/works/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function deleteMyWork(id: string): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch(`/api/me/works/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export interface MyWorksImportResult {
+  kind: string;
+  total_rows: number;
+  created: number;
+  updated: number;
+  imported: number;
+  failed: number;
+  source: string;
+  imported_at: string;
+}
+
+export function buildMyWorksTemplateUrl(): string {
+  return `${API_BASE_URL}/api/me/works/template`;
+}
+
+export function importMyWorks(file: File): Promise<MyWorksImportResult> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return apiFetch<MyWorksImportResult>("/api/me/works/import", { method: "POST", body: form }, { timeoutMs: 60_000 });
+}
+
+export interface MyWorkSnapshotInput {
+  stage: MyWorkStage;
+  captured_at?: string;
+  play_count?: number | string;
+  digg_count?: number | string;
+  comment_count?: number | string;
+  collect_count?: number | string;
+  share_count?: number | string;
+  follower_gain?: number | string;
+  completion_rate?: number | string;
+}
+
+export function addMyWorkSnapshot(
+  id: string,
+  input: MyWorkSnapshotInput,
+): Promise<{ snapshot: MyWorkSnapshot; baseline: MyWorkBaseline }> {
+  return apiFetch(`/api/me/works/${encodeURIComponent(id)}/snapshots`, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function recomputeMyBaseline(id: string): Promise<MyWorkBaseline & { work_id: string }> {
+  return apiFetch(`/api/me/works/${encodeURIComponent(id)}/baseline/recompute`, { method: "POST" });
+}
+
+export function getMyWorkBenchmark(id: string): Promise<MyWorkBenchmark> {
+  return apiFetch<MyWorkBenchmark>(`/api/me/works/${encodeURIComponent(id)}/benchmark`, {}, { timeoutMs: 10_000 });
 }

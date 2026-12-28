@@ -97,9 +97,9 @@ const DEFAULT_FILTERS: CommentListQuery = {
   top_only: false,
 };
 
-export function CommentsWorkspace() {
+export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}) {
   const [works, setWorks] = useState<WorkListItem[]>([]);
-  const [workId, setWorkId] = useState("");
+  const [workId, setWorkId] = useState(fixedWorkId ?? "");
   const [urlReady, setUrlReady] = useState(false);
   const [tab, setTab] = useState<"list" | "insights">("list");
 
@@ -131,23 +131,29 @@ export function CommentsWorkspace() {
   const prevSyncRef = useRef<string | null>(null);
   const prevClusterRef = useRef<string | null>(null);
 
-  // 深链：/comments?work=<uuid>
+  // 深链：/comments?work=<uuid>；嵌入式（fixedWorkId）直接使用传入作品
   useEffect(() => {
+    if (fixedWorkId) {
+      setWorkId(fixedWorkId);
+      setUrlReady(true);
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const work = params.get("work");
     if (work) setWorkId(work);
     if (params.get("tab") === "insights") setTab("insights");
     setUrlReady(true);
-  }, []);
+  }, [fixedWorkId]);
 
   useEffect(() => {
+    if (fixedWorkId) return;
     listWorks({ page_size: 60 })
       .then((res) => {
         setWorks(res.items);
         setWorkId((current) => current || res.items[0]?.id || "");
       })
       .catch(() => setWorks([]));
-  }, []);
+  }, [fixedWorkId]);
 
   const loadStatus = useCallback(async () => {
     if (!workId) return;
@@ -445,37 +451,45 @@ export function CommentsWorkspace() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">评论洞察</h1>
-          <p className="mt-1 text-[13px] text-ink-2">
-            高价值作品评论采集（主评论 + 二级回复降级缺口）、评论检索与导出、语义聚类与 8 类意图标注、显式需求清单、高赞神评、带引用的评论问答。
-          </p>
+      {!fixedWorkId ? (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold text-ink">评论洞察</h1>
+            <p className="mt-1 text-[13px] text-ink-2">
+              高价值作品评论采集（主评论 + 二级回复降级缺口）、评论检索与导出、语义聚类与 8 类意图标注、显式需求清单、高赞神评、带引用的评论问答。
+            </p>
+          </div>
+          <Link href="/jobs" className="btn-ghost px-3 py-1.5 text-xs">
+            任务中心 →
+          </Link>
         </div>
-        <Link href="/jobs" className="btn-ghost px-3 py-1.5 text-xs">
-          任务中心 →
-        </Link>
-      </div>
+      ) : null}
 
       {/* 作品选择 + 状态与操作 */}
       <div className="panel space-y-3 p-4">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-72 flex-col gap-1 text-[11px] text-ink-3">
-            选择作品
-            <select value={workId} onChange={(event) => setWorkId(event.target.value)} className={clsx(SELECT_CLS, "w-full max-w-xl")}>
-              {works.length === 0 ? <option value="">暂无作品（请先在作品库采集或导入）</option> : null}
-              {works.map((work) => (
-                <option key={work.id} value={work.id}>
-                  {(work.title || work.description || work.platform_work_id).slice(0, 40)} · {(work.author.nickname ?? "未知作者")}
-                </option>
-              ))}
-            </select>
-          </label>
-          {workId ? (
-            <Link href={`/works/${workId}`} className="btn-ghost px-2.5 py-1.5 text-xs">
-              打开作品详情 →
-            </Link>
-          ) : null}
+          {!fixedWorkId ? (
+            <>
+              <label className="flex min-w-72 flex-col gap-1 text-[11px] text-ink-3">
+                选择作品
+                <select value={workId} onChange={(event) => setWorkId(event.target.value)} className={clsx(SELECT_CLS, "w-full max-w-xl")}>
+                  {works.length === 0 ? <option value="">暂无作品（请先在作品库采集或导入）</option> : null}
+                  {works.map((work) => (
+                    <option key={work.id} value={work.id}>
+                      {(work.title || work.description || work.platform_work_id).slice(0, 40)} · {(work.author.nickname ?? "未知作者")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {workId ? (
+                <Link href={`/works/${workId}`} className="btn-ghost px-2.5 py-1.5 text-xs">
+                  打开作品详情 →
+                </Link>
+              ) : null}
+            </>
+          ) : (
+            <span className="text-xs font-semibold text-ink">我的作品评论回流（复用评论洞察：采集 / 聚类 / 需求 / 神评 / 问答）</span>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={!workId || syncBusy || syncActive} onClick={() => void handleSync()}>
               {syncActive ? "采集中…" : status?.status === "done" ? "补采评论" : "采集评论"}
