@@ -51,7 +51,7 @@ def pytest_configure(config):  # noqa: ARG001 - pytest hook
 TEST_DB_NAME = "tracklens_test"
 TRUNCATE_SQL = (
     "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts, hot_items, "
-    "keyword_subscriptions, inspirations RESTART IDENTITY CASCADE"
+    "keyword_subscriptions, inspirations, work_transcripts, work_analyses, llm_usage RESTART IDENTITY CASCADE"
 )
 
 

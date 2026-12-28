@@ -1,7 +1,8 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY package.json package-lock.json ./
+# 使用 lockfile 做确定性安装；npm 源偶发 TLS 断连时重试一次
+RUN npm ci --no-audit --no-fund || (sleep 3 && npm ci --no-audit --no-fund)
 
 FROM node:22-alpine AS builder
 WORKDIR /app

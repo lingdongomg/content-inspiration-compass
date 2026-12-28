@@ -1418,3 +1418,140 @@ export function getKeywordHits(params: { hours?: number; limit?: number } = {}):
   const suffix = qs.toString();
   return apiFetch<KeywordHitsResult>(`/api/keywords/hits${suffix ? `?${suffix}` : ""}`, {}, { timeoutMs: 10_000 });
 }
+
+// --------------------------------------------------------------------------- 文案转写与爆款拆解（T5）
+
+export type TranscriptStatus = "none" | "pending" | "running" | "done" | "failed";
+
+export interface TranscriptPayload {
+  transcript: string;
+  language: string | null;
+  model: string | null;
+  duration_sec: number | null;
+  media_fingerprint: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkTranscriptState {
+  work_id: string;
+  status: TranscriptStatus;
+  error: string | null;
+  transcript: TranscriptPayload | null;
+}
+
+export interface TranscriptTriggerResult {
+  work_id: string;
+  status: TranscriptStatus;
+  cached: boolean;
+  job_id: string | null;
+  already_running: boolean;
+  error?: string | null;
+  transcript: TranscriptPayload | null;
+}
+
+export function getWorkTranscript(workId: string): Promise<WorkTranscriptState> {
+  return apiFetch<WorkTranscriptState>(`/api/works/${encodeURIComponent(workId)}/transcript`, {}, { timeoutMs: 10_000 });
+}
+
+export function triggerWorkTranscript(workId: string, force = false): Promise<TranscriptTriggerResult> {
+  const suffix = force ? "?force=true" : "";
+  return apiFetch<TranscriptTriggerResult>(
+    `/api/works/${encodeURIComponent(workId)}/transcript${suffix}`,
+    { method: "POST" },
+    { timeoutMs: 10_000 },
+  );
+}
+
+export function updateWorkTranscript(workId: string, transcript: string): Promise<WorkTranscriptState> {
+  return apiFetch<WorkTranscriptState>(`/api/works/${encodeURIComponent(workId)}/transcript`, {
+    method: "PUT",
+    body: JSON.stringify({ transcript }),
+  });
+}
+
+export type AnalysisStatus = "none" | "pending" | "running" | "done" | "failed";
+
+export interface BreakdownStructureItem {
+  part: string;
+  content: string;
+}
+
+export interface BreakdownReport {
+  topic_type: string;
+  audience: string;
+  hook: string;
+  structure: BreakdownStructureItem[];
+  emotion: string;
+  golden_lines: string[];
+  playbook: string[];
+  risks: string[];
+}
+
+export interface AnalysisRecord {
+  status: "draft" | "final";
+  report: BreakdownReport;
+  ai_report_original: BreakdownReport | null;
+  model: string | null;
+  prompt_version: string | null;
+  edited_by_user: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkAnalysisState {
+  work_id: string;
+  status: AnalysisStatus;
+  error: string | null;
+  analysis_mark: AnalysisMark;
+  analysis: AnalysisRecord | null;
+}
+
+export interface AnalysisTaskResult {
+  work_id: string;
+  status: AnalysisStatus;
+  job_id: string | null;
+  already_running: boolean;
+}
+
+export type BreakdownPoint = "hook" | "structure" | "golden_line" | "risk";
+
+export interface BreakdownInspirationInput {
+  point: BreakdownPoint;
+  index?: number;
+  my_judgment?: string;
+  tags?: string[];
+}
+
+export function getWorkAnalysis(workId: string): Promise<WorkAnalysisState> {
+  return apiFetch<WorkAnalysisState>(`/api/works/${encodeURIComponent(workId)}/analysis`, {}, { timeoutMs: 10_000 });
+}
+
+export function generateWorkAnalysis(workId: string): Promise<AnalysisTaskResult> {
+  return apiFetch<AnalysisTaskResult>(`/api/works/${encodeURIComponent(workId)}/analysis`, { method: "POST" }, { timeoutMs: 10_000 });
+}
+
+export function updateWorkAnalysis(workId: string, report: BreakdownReport): Promise<WorkAnalysisState> {
+  return apiFetch<WorkAnalysisState>(`/api/works/${encodeURIComponent(workId)}/analysis`, {
+    method: "PUT",
+    body: JSON.stringify({ report }),
+  });
+}
+
+export function regenerateWorkAnalysis(workId: string, confirm: boolean): Promise<AnalysisTaskResult> {
+  return apiFetch<AnalysisTaskResult>(
+    `/api/works/${encodeURIComponent(workId)}/analysis/regenerate`,
+    { method: "POST", body: JSON.stringify({ confirm }) },
+    { timeoutMs: 10_000 },
+  );
+}
+
+export function createBreakdownInspiration(
+  workId: string,
+  input: BreakdownInspirationInput,
+): Promise<InspirationCard> {
+  return apiFetch<InspirationCard>(`/api/works/${encodeURIComponent(workId)}/analysis/inspiration`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}

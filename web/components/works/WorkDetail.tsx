@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import Link from "next/link";
 import clsx from "clsx";
 import { ErrorBlock } from "@/components/ui/AsyncStates";
+import { WorkAnalysisPanel } from "@/components/works/WorkAnalysisPanel";
 import {
   ApiError,
   createWorkInspiration,
   getWork,
   updateWorkMarks,
   type AnalysisMark,
+  type InspirationCard,
   type WorkDetail,
   type WorkInspirationInput,
   type WorkSnapshot,
@@ -308,6 +310,28 @@ export function WorkDetailView({ workId }: { workId: string }) {
     },
     [detail, excerpt, insightType, judgment, tagsInput],
   );
+
+  const handleBreakdownInspiration = useCallback((card: InspirationCard) => {
+    setDetail((prev) =>
+      prev
+        ? {
+            ...prev,
+            has_inspiration: true,
+            inspiration_id: card.id,
+            analysis_mark: card.work_marks?.analysis_mark ?? "referenced",
+            entries: {
+              ...prev.entries,
+              inspiration: {
+                id: card.id,
+                insight_type: card.insight_type,
+                status: card.status,
+                created_at: card.created_at,
+              },
+            },
+          }
+        : prev,
+    );
+  }, []);
 
   if (loading && !detail) {
     return (
@@ -660,10 +684,10 @@ export function WorkDetailView({ workId }: { workId: string }) {
                 {detail.entries.transcript.available ? "已有转写" : "尚未转写"}
               </span>
             </div>
-            <p className="mt-1.5 text-xs text-ink-3">本地 Whisper 转写视频口播文案并缓存；模块上线后可直接在此发起。</p>
-            <button type="button" disabled className="btn-ghost mt-2 px-2.5 py-1 text-xs opacity-60" title="转写模块尚未上线">
-              发起转写（待上线）
-            </button>
+            <p className="mt-1.5 text-xs text-ink-3">本地 Whisper 转写视频口播文案并缓存，结果可编辑；重复触发命中缓存不重转。</p>
+            <a href="#work-analysis-transcript" className="btn-ghost mt-2 inline-block px-2.5 py-1 text-xs">
+              {detail.entries.transcript.available ? "查看 / 编辑文案 ↓" : "前往提取文案 ↓"}
+            </a>
           </div>
           <div className="rounded-lg border border-line p-3">
             <div className="flex items-center justify-between">
@@ -677,11 +701,11 @@ export function WorkDetailView({ workId }: { workId: string }) {
             <p className="mt-1.5 text-xs text-ink-3">
               {detail.entries.analysis.available
                 ? `模型 ${detail.entries.analysis.model ?? "—"} · Prompt ${detail.entries.analysis.prompt_version ?? "—"}`
-                : "拆解维度：选题类型 / 目标人群 / 前 3 秒钩子 / 结构分段 / 可复用套路。模块上线后可在此发起。"}
+                : "拆解维度：选题类型 / 目标人群 / 前 3 秒钩子 / 结构分段 / 可复用套路 / 风险点。"}
             </p>
-            <button type="button" disabled className="btn-ghost mt-2 px-2.5 py-1 text-xs opacity-60" title="拆解模块尚未上线">
-              发起拆解（待上线）
-            </button>
+            <a href="#work-analysis-breakdown" className="btn-ghost mt-2 inline-block px-2.5 py-1 text-xs">
+              {detail.entries.analysis.available ? "查看 / 修订拆解 ↓" : "前往生成拆解 ↓"}
+            </a>
           </div>
           <div className="rounded-lg border border-line p-3">
             <div className="flex items-center justify-between">
@@ -709,6 +733,13 @@ export function WorkDetailView({ workId }: { workId: string }) {
           </div>
         </div>
       </section>
+
+      {/* T5：文案转写与爆款拆解 */}
+      <WorkAnalysisPanel
+        workId={detail.id}
+        onInspirationCreated={handleBreakdownInspiration}
+        onRefreshWork={() => setReloadKey((key) => key + 1)}
+      />
     </div>
   );
 }

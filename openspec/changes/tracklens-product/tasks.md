@@ -239,35 +239,35 @@
 
 ### 5.1 T5-F1 本地 Whisper 转写服务与缓存
 
-- [ ] 5.1.1 [调研] faster-whisper 模型规格（small/medium）在本机内存/显存下的耗时与占用实测；媒体获取方式（采集器去水印地址/页面视频流）
-- [ ] 5.1.2 [选项] 模型默认：small vs medium；运行方式：A worker 常驻模型  B 每次子进程按需加载；音频输入：直接视频解码 vs ffmpeg 预抽音轨
-- [ ] 5.1.3 [分析] 写 `docs/research/T5-F1.md`：模型选型结论与资源预算、转写状态机（none/pending/running/done/failed）、缓存键（work_id + 媒体指纹）、临时文件清理约定
-- [ ] 5.1.4 [实现] 转写任务与 worker（faster-whisper）、媒体制取与临时目录、work_transcripts 落库与缓存命中逻辑、`POST /api/works/{id}/transcript` 与 `GET`、失败原因记录与重试
-- [ ] 5.1.5 [验证] 3 条真实视频转写成功且文本可读；重复触发命中缓存不重转（耗时与记录数验证）；失败样例（无媒体/格式错）进入 failed 并可重试；转写期间不阻塞 API
+- [x] 5.1.1 [调研] faster-whisper 模型规格（small/medium）在本机内存/显存下的耗时与占用实测；媒体获取方式（采集器去水印地址/页面视频流）
+- [x] 5.1.2 [选项] 模型默认：small vs medium；运行方式：A worker 常驻模型  B 每次子进程按需加载；音频输入：直接视频解码 vs ffmpeg 预抽音轨
+- [x] 5.1.3 [分析] 写 `docs/research/T5-F1.md`：模型选型结论与资源预算、转写状态机（none/pending/running/done/failed）、缓存键（work_id + 媒体指纹）、临时文件清理约定
+- [x] 5.1.4 [实现] 转写任务与 worker（faster-whisper）、媒体制取与临时目录、work_transcripts 落库与缓存命中逻辑、`POST /api/works/{id}/transcript` 与 `GET`、失败原因记录与重试
+- [x] 5.1.5 [验证] 3 条真实视频转写成功且文本可读；重复触发命中缓存不重转（耗时与记录数验证）；失败样例（无媒体/格式错）进入 failed 并可重试；转写期间不阻塞 API
 
 ### 5.2 T5-F2 爆款拆解 Prompt 与结构化输出
 
-- [ ] 5.2.1 [调研] 拆解维度设计（选题类型/目标人群/前 3 秒钩子/结构分段/情绪与金句/可复用套路/风险点）与 3 条样例作品人工拆解对照
-- [ ] 5.2.2 [选项] A 单次长提示词一次输出全部字段  B 分两步（先结构分段再洞察）  C 先规则抽取再 LLM 补全
-- [ ] 5.2.3 [分析] 写 `docs/research/T5-F2.md`：Prompt v1 设计、JSON Schema 字段定义与校验规则、失败重试与降级策略、3 条样例人工评估结论（质量/耗时/token）
-- [ ] 5.2.4 [实现] `app/prompts/breakdown_v1.md`、LLM 客户端（OpenAI 兼容、JSON 校验、重试 1 次）、拆解服务写 work_analyses（draft、model、prompt_version）与 works.analysis_status、LLM 用量记账接入
-- [ ] 5.2.5 [验证] 3 条样例拆解 JSON 字段完整率 100%；合法耗时 ≤60s；非法输出触发重试并最终 failed 带原因；用量写入 llm_usage 且预算守卫生效
+- [x] 5.2.1 [调研] 拆解维度设计（选题类型/目标人群/前 3 秒钩子/结构分段/情绪与金句/可复用套路/风险点）与 3 条样例作品人工拆解对照
+- [x] 5.2.2 [选项] A 单次长提示词一次输出全部字段  B 分两步（先结构分段再洞察）  C 先规则抽取再 LLM 补全
+- [x] 5.2.3 [分析] 写 `docs/research/T5-F2.md`：Prompt v1 设计、JSON Schema 字段定义与校验规则、失败重试与降级策略、3 条样例人工评估结论（质量/耗时/token）
+- [x] 5.2.4 [实现] `app/prompts/breakdown_v1.md`、LLM 客户端（OpenAI 兼容、JSON 校验、重试 1 次）、拆解服务写 work_analyses（draft、model、prompt_version）与 works.analysis_status、LLM 用量记账接入
+- [x] 5.2.5 [验证] 3 条样例拆解 JSON 字段完整率 100%；合法耗时 ≤60s；非法输出触发重试并最终 failed 带原因；用量写入 llm_usage 且预算守卫生效
 
 ### 5.3 T5-F3 拆解报告展示与人工修订
 
-- [ ] 5.3.1 [调研] 报告页面信息架构、人工编辑交互（逐字段编辑/整体保存）与 AI 原文留存的展示方式
-- [ ] 5.3.2 [选项] 原始 AI 输出保存：A 仅 report + edited 标记  B report + ai_report_original 冗余字段；编辑方式：行内编辑 vs 侧栏抽屉
-- [ ] 5.3.3 [分析] 写 `docs/research/T5-F3.md`：报告读写接口、人工修订覆盖保护（重新生成需确认）、审计信息字段、失败与草稿状态展示
-- [ ] 5.3.4 [实现] `GET /api/works/{id}/analysis`、`PUT`（保存人工修订，edited_by_user=true）、`POST /regenerate`（覆盖前确认参数）、报告页（分区块展示、编辑、保存、重试/重新生成、失败原因）
-- [ ] 5.3.5 [验证] 人工修改某字段保存后刷新展示人工内容且 edited_by_user=true；未确认不覆盖；重新生成需二次确认；失败态可见可重试
+- [x] 5.3.1 [调研] 报告页面信息架构、人工编辑交互（逐字段编辑/整体保存）与 AI 原文留存的展示方式
+- [x] 5.3.2 [选项] 原始 AI 输出保存：A 仅 report + edited 标记  B report + ai_report_original 冗余字段；编辑方式：行内编辑 vs 侧栏抽屉
+- [x] 5.3.3 [分析] 写 `docs/research/T5-F3.md`：报告读写接口、人工修订覆盖保护（重新生成需确认）、审计信息字段、失败与草稿状态展示
+- [x] 5.3.4 [实现] `GET /api/works/{id}/analysis`、`PUT`（保存人工修订，edited_by_user=true）、`POST /regenerate`（覆盖前确认参数）、报告页（分区块展示、编辑、保存、重试/重新生成、失败原因）
+- [x] 5.3.5 [验证] 人工修改某字段保存后刷新展示人工内容且 edited_by_user=true；未确认不覆盖；重新生成需二次确认；失败态可见可重试
 
 ### 5.4 T5-F4 拆解要点转灵感卡
 
-- [ ] 5.4.1 [调研] 拆解字段到 insight_type 的映射（钩子→hook、结构→structure、金句→golden_line、风险→counter_example），摘录长度限制
-- [ ] 5.4.2 [选项] A 每个要点独立「存为灵感」按钮  B 多选要点批量转
-- [ ] 5.4.3 [分析] 写 `docs/research/T5-F4.md`：按钮落位、字段映射表、摘要生成规则（过长时截断/取金句原文）、来源链保持
-- [ ] 5.4.4 [实现] 报告页钩子/结构/金句/风险点的「+ 灵感」动作与接口，生成对应 insight_type 的灵感卡并回填作品标记
-- [ ] 5.4.5 [验证] 四类要点转卡的 insight_type 与 excerpt 正确；卡片可跳回作品与报告；重复转卡提示；不影响其他已存在灵感卡
+- [x] 5.4.1 [调研] 拆解字段到 insight_type 的映射（钩子→hook、结构→structure、金句→golden_line、风险→counter_example），摘录长度限制
+- [x] 5.4.2 [选项] A 每个要点独立「存为灵感」按钮  B 多选要点批量转
+- [x] 5.4.3 [分析] 写 `docs/research/T5-F4.md`：按钮落位、字段映射表、摘要生成规则（过长时截断/取金句原文）、来源链保持
+- [x] 5.4.4 [实现] 报告页钩子/结构/金句/风险点的「+ 灵感」动作与接口，生成对应 insight_type 的灵感卡并回填作品标记
+- [x] 5.4.5 [验证] 四类要点转卡的 insight_type 与 excerpt 正确；卡片可跳回作品与报告；重复转卡提示；不影响其他已存在灵感卡
 
 ---
 

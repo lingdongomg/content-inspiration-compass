@@ -76,7 +76,8 @@ class FasterWhisperTranscriber:
                 from faster_whisper import WhisperModel  # 惰性导入：仅 worker 执行转写任务时加载
             except ImportError:
                 raise TranscriptionUnavailableError(
-                    "未安装 faster-whisper：请安装 app/requirements.txt 中的依赖（faster-whisper）后重试"
+                    "未安装 faster-whisper：请执行 pip install -r app/requirements-analysis.txt"
+                    "（Docker 环境设置 INSTALL_ANALYSIS=1 后重建 api/worker 镜像）"
                 ) from None
             try:
                 cached = WhisperModel(self.model_name, device=self.device, compute_type=self.compute_type)
@@ -169,6 +170,24 @@ def _mark_failed(conn: Any, work_id: str, reason: str) -> None:
         _set_status(conn, work_id, "failed", reason)
     except Exception:  # noqa: BLE001
         logger.exception("transcript.mark_failed_error", extra={"event": "transcript_mark_failed_error", "work_id": work_id})
+
+
+def update_transcript_text(conn: Any, work_id: str, transcript: str, *, now: datetime | None = None) -> bool:
+    """人工编辑转写文案：仅更新文本与 updated_at，保留媒体指纹与模型信息；无转写记录返回 False。"""
+    cleaned = (transcript or "").strip()
+    if not cleaned:
+        raise ValueError("转写文案不能为空")
+    if len(cleaned) > 20000:
+        raise ValueError("转写文案不能超过 20000 个字符")
+    current = ensure_utc(now)
+    row = conn.execute(
+        "UPDATE work_transcripts SET transcript = %s, updated_at = %s WHERE work_id = %s RETURNING work_id",
+        (cleaned, current, work_id),
+    ).fetchone()
+    if row is None:
+        return False
+    conn.execute("UPDATE works SET transcript_status = 'done', transcript_error = NULL WHERE id = %s", (work_id,))
+    return True
 
 
 def run_work_transcript(
@@ -336,5 +355,6 @@ __all__ = [
     "media_fingerprint",
     "default_media_dir",
     "download_media",
+    "update_transcript_text",
     "run_work_transcript",
 ]

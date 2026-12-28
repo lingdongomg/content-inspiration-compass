@@ -19,6 +19,12 @@ x-app-env: &app-env
   LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
   # 留空表示未通过 env 指定 → 读取 app_settings（种子 1000000）；显式设置时 env 优先
   LLM_DAILY_TOKEN_LIMIT: ${LLM_DAILY_TOKEN_LIMIT:-}
+  LLM_TIMEOUT_SEC: ${LLM_TIMEOUT_SEC:-60}
+  TRANSCRIPT_MODEL: ${TRANSCRIPT_MODEL:-small}
+  TRANSCRIPT_DEVICE: ${TRANSCRIPT_DEVICE:-cpu}
+  TRANSCRIPT_COMPUTE_TYPE: ${TRANSCRIPT_COMPUTE_TYPE:-int8}
+  TRANSCRIPT_MAX_MEDIA_MB: ${TRANSCRIPT_MAX_MEDIA_MB:-200}
+  HF_ENDPOINT: ${HF_ENDPOINT:-}
   # 指标引擎阈值（T3-F2；默认值与 app/metrics/thresholds.py 一致）
   METRICS_VERSION: ${METRICS_VERSION:-1}
   METRICS_POOL_WINDOW_DAYS: ${METRICS_POOL_WINDOW_DAYS:-90}
@@ -70,6 +76,8 @@ services:
     build:
       context: .
       dockerfile: app/Dockerfile
+      args:
+        INSTALL_ANALYSIS: ${INSTALL_ANALYSIS:-0}
     container_name: tracklens-api
     restart: unless-stopped
     command: ["sh", "-c", "python -m app.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8100"]
@@ -95,6 +103,8 @@ services:
     build:
       context: .
       dockerfile: app/Dockerfile
+      args:
+        INSTALL_ANALYSIS: ${INSTALL_ANALYSIS:-0}
     container_name: tracklens-worker
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]

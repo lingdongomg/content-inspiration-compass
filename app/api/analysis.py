@@ -10,13 +10,17 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app import llm as llm_module
-from app.analysis import breakdown, budget
+from app.analysis import breakdown, budget, transcription
 from app.config import Settings
 from app.errors import AppError, bad_request, conflict, not_found
 from app.inspirations import service as inspiration_service
 from app.jobs import queue
 
 router = APIRouter(prefix="/api/works", tags=["analysis"])
+
+
+class TranscriptUpdateRequest(BaseModel):
+    transcript: str = Field(min_length=1, max_length=20000)
 
 
 class AnalysisUpdateRequest(BaseModel):
@@ -163,6 +167,28 @@ def trigger_transcript(
         }
 
 
+@router.put("/{work_id}/transcript")
+def update_transcript(work_id: str, payload: TranscriptUpdateRequest, request: Request) -> dict:
+    """人工编辑转写文案（保留缓存指纹与模型信息）；没有转写记录时 404。"""
+    normalized = _parse_work_id(work_id)
+    with _connect(request) as conn:
+        work = conn.execute("SELECT 1 FROM works WHERE id = %s", (normalized,)).fetchone()
+        if work is None:
+            raise not_found("work", work_id)
+        try:
+            updated = transcription.update_transcript_text(conn, normalized, payload.transcript)
+        except ValueError as exc:
+            raise bad_request(str(exc)) from None
+        if not updated:
+            raise AppError("TRANSCRIPT_NOT_FOUND", "尚未生成转写文案，无法编辑", status_code=404)
+        return {
+            "work_id": normalized,
+            "status": "done",
+            "error": None,
+            "transcript": _transcript_payload(conn, normalized),
+        }
+
+
 # --------------------------------------------------------------------------- 爆款拆解（T5-F2 / F3）
 
 
@@ -234,7 +260,7 @@ def update_analysis(work_id: str, payload: AnalysisUpdateRequest, request: Reque
         return updated
 
 
-@router.post("/{work_id}/analysis/regenerate")
+@router.post("/{work_id}/analysis/regenerate", status_code=202)
 def regenerate_analysis(work_id: str, payload: AnalysisRegenerateRequest, request: Request) -> dict:
     """重新生成拆解报告：已有报告时必须 confirm=true（覆盖前二次确认）；旧报告在新报告成功前保留。"""
     normalized = _parse_work_id(work_id)

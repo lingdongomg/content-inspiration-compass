@@ -1,0 +1,5 @@
+# T5-F1 本地 Whisper 转写（可选依赖，按需安装）
+# 安装：pip install -r app/requirements-analysis.txt
+# Docker：设置 INSTALL_ANALYSIS=1 后执行 docker compose up -d --build api worker
+# 首次转写会从 Hugging Face 下载模型（small 约 460MB）；国内网络可设置 HF_ENDPOINT=https://hf-mirror.com
+faster-whisper==1.1.0
