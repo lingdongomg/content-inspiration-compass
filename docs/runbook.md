@@ -34,6 +34,7 @@ docker logs -f tracklens-worker
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | `https://api.deepseek.com` / 空 / `deepseek-chat` | OpenAI 兼容接口；留空则 AI 功能（拆解/簇标注/问答）返回 `LLM_NOT_CONFIGURED`，其余可用 |
 | `LLM_DAILY_TOKEN_LIMIT` | 空（回落 `app_settings`，种子 1,000,000） | 每日 token 预算；env > `app_settings.llm.daily_token_limit` > 默认；用尽返回 429 `LLM_BUDGET_EXCEEDED` |
 | `LLM_TIMEOUT_SEC` | 60 | 单次 LLM 调用超时 |
+| `REPORT_FEISHU_WEBHOOK` / `REPORT_WECOM_WEBHOOK` | 空 | 周报推送的飞书 / 企业微信群机器人 Webhook；留空时对应渠道 `skipped`，不影响周报生成与查看 |
 | `INSTALL_ANALYSIS` | 0 | 设为 `1` 重建 api/worker 镜像安装 faster-whisper（约 120MB 依赖）；见 §7 |
 | `TRANSCRIPT_MODEL` / `DEVICE` / `COMPUTE_TYPE` / `MAX_MEDIA_MB` | small / cpu / int8 / 200 | 本地 Whisper 转写；`HF_ENDPOINT` 可设 `https://hf-mirror.com` |
 | `COMMENT_MAIN_LIMIT` / `REPLY_LIMIT` / `REPLIES_ENABLED` | 100 / 20 / true | 评论采集上限；回复端点不可用时自动降级并标注缺口 |
