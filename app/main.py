@@ -14,7 +14,9 @@ from app.api import analysis as analysis_api
 from app.api import groups as groups_api
 from app.api import health as health_api
 from app.api import hot_words as hot_words_api
+from app.api import imports as imports_api
 from app.api import inspirations as inspirations_api
+from app.api import jobs as jobs_api
 from app.api import keywords as keywords_api
 from app.api import metrics as metrics_api
 from app.api import tags as tags_api
@@ -62,6 +64,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(inspirations_api.router)
     app.include_router(keywords_api.router)
     app.include_router(analysis_api.router)
+    app.include_router(imports_api.router)
+    app.include_router(jobs_api.router)
     return app
 
 

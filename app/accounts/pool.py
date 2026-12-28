@@ -261,7 +261,8 @@ def _query_items(
                COALESCE(ws.posts_30d, 0), COALESCE(ws.sample_30d, 0), COALESCE(ws.viral_30d, 0),
                CASE WHEN COALESCE(ws.sample_30d, 0) >= {BURST_MIN_SAMPLE}
                     THEN ws.viral_30d::float8 / ws.sample_30d
-                    ELSE NULL END AS burst_rate_30d
+                    ELSE NULL END AS burst_rate_30d,
+               a.source
         FROM accounts a
         LEFT JOIN work_stats ws ON ws.account_id = a.id
         {where_sql}
@@ -321,6 +322,7 @@ def _row_to_item(row: tuple[Any, ...]) -> dict[str, Any]:
         metrics_state = "ready"
     base.update(
         {
+            "source": row[24] if len(row) > 24 else "collector",
             "metrics_state": metrics_state,
             "size_tag": size_tag,
             "size_label": size_tag.split("·", 1)[1] if size_tag else None,

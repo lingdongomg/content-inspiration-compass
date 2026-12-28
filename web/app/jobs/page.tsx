@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { JobsDashboard } from "@/components/jobs/JobsDashboard";
 
 export default function JobsPage() {
-  return <ModulePlaceholder navKey="jobs" />;
+  return <JobsDashboard />;
 }

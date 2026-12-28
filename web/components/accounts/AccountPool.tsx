@@ -642,8 +642,15 @@ export function AccountPool() {
                         </span>
                       )}
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-ink" title={item.nickname ?? undefined}>
-                          {item.nickname || "未命名账号"}
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-ink" title={item.nickname ?? undefined}>
+                            {item.nickname || "未命名账号"}
+                          </span>
+                          {item.source === "import" ? (
+                            <span className="chip shrink-0 bg-sky-50 text-sky-700" title="来源：批量导入（CSV / Excel）">
+                              导入
+                            </span>
+                          ) : null}
                         </div>
                         <div className="truncate text-[11px] text-ink-3">
                           {item.douyin_id ? `抖音号 ${item.douyin_id}` : item.sec_uid}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import {
   ApiError,
+  createJob,
   getProfileCard,
   type AccountSnapshotPoint,
   type FollowerTrend,
@@ -242,6 +243,27 @@ export function AccountProfileCard({ accountId }: { accountId: string }) {
   const [card, setCard] = useState<ProfileCard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
+
+  const triggerSync = useCallback(async () => {
+    if (syncBusy) return;
+    setSyncBusy(true);
+    setSyncNotice(null);
+    try {
+      const res = await createJob({ job_type: "account_sync", target_id: accountId });
+      setSyncNotice({
+        text: res.created
+          ? `已提交账号同步任务（${res.job_id}），可在采集任务中心查看进度；完成后刷新本页查看最新画像。`
+          : "已有同账号的同步任务在排队/运行中，未重复入队。",
+        tone: "ok",
+      });
+    } catch (err) {
+      setSyncNotice({ text: `提交同步任务失败：${errorMessage(err)}`, tone: "error" });
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [accountId, syncBusy]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -304,8 +326,33 @@ export function AccountProfileCard({ accountId }: { accountId: string }) {
           <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={loading} onClick={() => void load()}>
             刷新画像卡
           </button>
+          <button
+            type="button"
+            className="btn-primary px-3 py-1.5 text-xs"
+            disabled={syncBusy}
+            onClick={() => void triggerSync()}
+            title="手动触发 account_sync：同步账号资料、最近作品并写入当日快照"
+          >
+            {syncBusy ? "提交中…" : "立即同步采集"}
+          </button>
+          <Link href="/jobs" className="btn-ghost px-3 py-1.5 text-xs">
+            任务中心 →
+          </Link>
         </div>
       </div>
+
+      {syncNotice ? (
+        <div
+          className={clsx(
+            "rounded-lg border px-3 py-2 text-xs",
+            syncNotice.tone === "error"
+              ? "border-rose-200 bg-rose-50/70 text-rose-700"
+              : "border-brand/30 bg-brand-soft/50 text-brand-strong",
+          )}
+        >
+          {syncNotice.text}
+        </div>
+      ) : null}
 
       {error ? (
         <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] leading-6 text-rose-700">

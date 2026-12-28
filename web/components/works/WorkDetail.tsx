@@ -7,6 +7,7 @@ import { ErrorBlock } from "@/components/ui/AsyncStates";
 import { WorkAnalysisPanel } from "@/components/works/WorkAnalysisPanel";
 import {
   ApiError,
+  createJob,
   createWorkInspiration,
   getWork,
   updateWorkMarks,
@@ -190,7 +191,7 @@ export function WorkDetailView({ workId }: { workId: string }) {
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [metric, setMetric] = useState<ChartKey>("digg");
-  const [busy, setBusy] = useState<"fav" | "mark" | "insp" | null>(null);
+  const [busy, setBusy] = useState<"fav" | "mark" | "insp" | "job" | null>(null);
   const [notice, setNotice] = useState<{ text: string; href?: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [inspOpen, setInspOpen] = useState(false);
@@ -309,6 +310,29 @@ export function WorkDetailView({ workId }: { workId: string }) {
       }
     },
     [detail, excerpt, insightType, judgment, tagsInput],
+  );
+
+  const handleManualJob = useCallback(
+    async (jobType: "work_detail" | "work_snapshot" | "work_metrics", label: string) => {
+      if (!detail || busy) return;
+      setBusy("job");
+      setActionError(null);
+      setNotice(null);
+      try {
+        const res = await createJob({ job_type: jobType, target_id: detail.id });
+        setNotice({
+          text: res.created
+            ? `已提交「${label}」任务（${res.job_id}），可在采集任务中心查看尝试记录与结果。`
+            : `该作品已有活跃的「${label}」任务，未重复入队。`,
+          href: "/jobs",
+        });
+      } catch (err) {
+        setActionError(`提交采集任务失败：${errorMessage(err)}`);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy, detail],
   );
 
   const handleBreakdownInspiration = useCallback((card: InspirationCard) => {
@@ -517,6 +541,8 @@ export function WorkDetailView({ workId }: { workId: string }) {
                 <span className="chip bg-emerald-50 text-emerald-700">{ANALYSIS_MARK_LABELS[detail.analysis_mark]}</span>
               ) : null}
               {detail.has_inspiration ? <span className="chip bg-brand-soft text-brand-strong">已入灵感</span> : null}
+              {detail.source === "import" ? <span className="chip bg-sky-50 text-sky-700">导入</span> : null}
+              {detail.source === "manual" ? <span className="chip bg-slate-100 text-slate-700">手动</span> : null}
             </div>
             <div>
               <h1 className="text-lg font-semibold leading-7 text-ink">{detail.title || "（无标题）"}</h1>
@@ -676,6 +702,21 @@ export function WorkDetailView({ workId }: { workId: string }) {
       <section className="panel p-4">
         <h2 className="text-sm font-semibold text-ink">后续处理入口</h2>
         <p className="mt-1 text-xs text-ink-2">围绕这条作品继续做转写、拆解、评论洞察，或沉淀为灵感卡。</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-2">
+          <span className="text-[11px] text-ink-3">手动采集：</span>
+          <button type="button" className="btn-ghost px-2.5 py-1 text-xs" disabled={busy === "job"} onClick={() => void handleManualJob("work_detail", "详情补全")}>
+            详情补全
+          </button>
+          <button type="button" className="btn-ghost px-2.5 py-1 text-xs" disabled={busy === "job"} onClick={() => void handleManualJob("work_snapshot", "写入快照")}>
+            写入快照
+          </button>
+          <button type="button" className="btn-ghost px-2.5 py-1 text-xs" disabled={busy === "job"} onClick={() => void handleManualJob("work_metrics", "指标重算")}>
+            指标重算
+          </button>
+          <Link href="/jobs" className="text-[11px] text-brand-strong underline underline-offset-2">
+            前往任务中心查看进度 →
+          </Link>
+        </div>
         <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-lg border border-line p-3">
             <div className="flex items-center justify-between">

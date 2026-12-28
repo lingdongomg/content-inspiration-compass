@@ -849,6 +849,17 @@ export function WorksLibrary() {
                       >
                         {item.title || item.description || "（无标题）"}
                       </Link>
+                      {item.source === "import" || item.source === "manual" ? (
+                        <span
+                          className={clsx(
+                            "chip w-fit",
+                            item.source === "import" ? "bg-sky-50 text-sky-700" : "bg-slate-100 text-slate-700",
+                          )}
+                          title={item.source === "import" ? "来源：批量导入（CSV / Excel）" : "来源：手动录入"}
+                        >
+                          {item.source === "import" ? "导入" : "手动"}
+                        </span>
+                      ) : null}
                       {item.description && item.description !== item.title ? (
                         <p className="line-clamp-2 text-xs leading-5 text-ink-2">{item.description}</p>
                       ) : null}
@@ -953,6 +964,8 @@ export function WorksLibrary() {
                               <MetricBadge item={item} />
                               <RatingFlags item={item} />
                               {item.has_inspiration ? <span className="chip bg-brand-soft text-brand-strong">已入灵感</span> : null}
+                              {item.source === "import" ? <span className="chip bg-sky-50 text-sky-700">导入</span> : null}
+                              {item.source === "manual" ? <span className="chip bg-slate-100 text-slate-700">手动</span> : null}
                             </div>
                           </div>
                         </div>

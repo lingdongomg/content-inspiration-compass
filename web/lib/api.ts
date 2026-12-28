@@ -52,7 +52,9 @@ export async function apiFetch<T>(
   try {
     const headers: Record<string, string> = {
       Accept: "application/json",
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.body && !(typeof FormData !== "undefined" && init.body instanceof FormData)
+        ? { "Content-Type": "application/json" }
+        : {}),
       ...((init.headers as Record<string, string> | undefined) ?? {}),
     };
 
@@ -650,6 +652,7 @@ export interface AccountGroupSummary {
 }
 
 export interface AccountListItem extends AccountSummary {
+  source?: string;
   created_at: string;
   size_tag: string | null;
   size_label: string | null;
@@ -1554,4 +1557,207 @@ export function createBreakdownInspiration(
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+// --------------------------------------------------------------------------- 采集任务中心（T1-F6）
+
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "dead";
+
+export interface JobItem {
+  id: string;
+  job_type: string;
+  job_type_label: string;
+  target_type: "account" | "work" | "hot_board" | "all";
+  target_id: string;
+  target_label: string | null;
+  dedupe_key: string | null;
+  priority: number;
+  status: JobStatus;
+  attempts: number;
+  max_attempts: number;
+  scheduled_for: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  last_error: string | null;
+  payload: Record<string, unknown>;
+  adapter: string | null;
+  created_at: string;
+  updated_at: string;
+  triggerable: boolean;
+}
+
+export interface JobSummary {
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  dead: number;
+}
+
+export interface JobListResult {
+  items: JobItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  summary: JobSummary;
+  generated_at: string;
+}
+
+export interface JobAttempt {
+  id: number;
+  attempt_no: number;
+  adapter: string | null;
+  ok: boolean;
+  http_status: number | null;
+  error: string | null;
+  duration_ms: number | null;
+  items_count: number | null;
+  request_info: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface JobAttemptsResult {
+  job_id: string;
+  items: JobAttempt[];
+  total: number;
+}
+
+export interface ManualTriggerMeta {
+  job_type: string;
+  target_type: "account" | "work" | "hot_board" | "all";
+  note: string;
+}
+
+export interface JobsMeta {
+  job_type_labels: Record<string, string>;
+  manual_triggers: ManualTriggerMeta[];
+  statuses: JobStatus[];
+  target_types: string[];
+  defaults: { page_size: number; max_page_size: number; manual_priority: Record<string, number> };
+}
+
+export interface JobListQuery {
+  status?: JobStatus | "";
+  job_type?: string;
+  target_type?: string;
+  target_id?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export function listJobs(query: JobListQuery = {}): Promise<JobListResult> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  if (query.job_type) params.set("job_type", query.job_type);
+  if (query.target_type) params.set("target_type", query.target_type);
+  if (query.target_id) params.set("target_id", query.target_id);
+  if (query.page) params.set("page", String(query.page));
+  if (query.page_size) params.set("page_size", String(query.page_size));
+  const qs = params.toString();
+  return apiFetch<JobListResult>(`/api/jobs${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function getJobsMeta(): Promise<JobsMeta> {
+  return apiFetch<JobsMeta>("/api/jobs/meta", {}, { timeoutMs: 10_000 });
+}
+
+export function getJobAttempts(jobId: string): Promise<JobAttemptsResult> {
+  return apiFetch<JobAttemptsResult>(`/api/jobs/${encodeURIComponent(jobId)}/attempts`, {}, { timeoutMs: 10_000 });
+}
+
+export interface JobCreateInput {
+  job_type: string;
+  target_id?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface JobCreateResult {
+  job_id: string | null;
+  created: boolean;
+  already_running: boolean;
+  job_type: string;
+  dedupe_key?: string;
+}
+
+export function createJob(input: JobCreateInput): Promise<JobCreateResult> {
+  return apiFetch<JobCreateResult>("/api/jobs", { method: "POST", body: JSON.stringify(input) }, { timeoutMs: 10_000 });
+}
+
+export interface JobRetryResult {
+  job_id: string;
+  retried_from: string;
+  status: string;
+  dedupe_key: string | null;
+  job_type: string;
+}
+
+export function retryJob(jobId: string): Promise<JobRetryResult> {
+  return apiFetch<JobRetryResult>(`/api/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST" }, { timeoutMs: 10_000 });
+}
+
+export function cancelJob(jobId: string): Promise<{ job_id: string; status: string; cancelled: boolean; last_error: string }> {
+  return apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }, { timeoutMs: 10_000 });
+}
+
+// --------------------------------------------------------------------------- 手动与 CSV/Excel 导入通道（T1-F5）
+
+export interface ImportTemplateColumn {
+  name: string;
+  required: boolean;
+  description: string;
+  example: string;
+}
+
+export interface ImportTemplate {
+  kind: "accounts" | "works" | "comments";
+  label: string;
+  description: string;
+  filename: string;
+  columns: ImportTemplateColumn[];
+  notes: string[];
+}
+
+export interface ImportTemplatesResult {
+  templates: ImportTemplate[];
+  supported_formats: string[];
+  max_rows: number;
+  max_file_mb: number;
+}
+
+export interface ImportErrorDetail {
+  row: number;
+  field: string | null;
+  message: string;
+  value: string | null;
+}
+
+export interface ImportResult {
+  kind: string;
+  label: string;
+  total_rows: number;
+  created: number;
+  updated: number;
+  imported: number;
+  source: string;
+  imported_at: string;
+  tracks_created?: string[];
+}
+
+export function getImportTemplates(): Promise<ImportTemplatesResult> {
+  return apiFetch<ImportTemplatesResult>("/api/imports/templates", {}, { timeoutMs: 10_000 });
+}
+
+export function buildImportTemplateUrl(kind: string): string {
+  return `${API_BASE_URL}/api/imports/templates/${encodeURIComponent(kind)}`;
+}
+
+export function importDataFile(kind: string, file: File): Promise<ImportResult> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return apiFetch<ImportResult>(
+    `/api/imports/${encodeURIComponent(kind)}`,
+    { method: "POST", body: form },
+    { timeoutMs: 60_000 },
+  );
 }
