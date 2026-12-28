@@ -47,6 +47,17 @@ class Settings(BaseSettings):
     transcript_max_media_mb: int = 200
     llm_timeout_sec: float = 60.0
 
+    # T6 评论区挖掘：采集上限 / 规则阈值 / 每日配额 / 聚类 / 问答
+    comment_main_limit: int = 100
+    comment_reply_limit: int = 20
+    comment_replies_enabled: bool = True
+    comment_high_like_threshold: int = 50
+    comment_daily_quota: int = 30
+    comment_cluster_max_k: int = 6
+    comment_top_ratio: float = 0.05
+    comment_qa_top_n: int = 30
+    comment_qa_similar_n: int = 8
+
     # 指标阈值（T3-F2；默认值与 app/metrics/thresholds.py 保持一致，可通过环境变量覆盖）
     metrics_version: int = 1
     metrics_pool_window_days: int = 90

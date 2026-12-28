@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { CommentsWorkspace } from "@/components/comments/CommentsWorkspace";
 
 export default function CommentsPage() {
-  return <ModulePlaceholder navKey="comments" />;
+  return <CommentsWorkspace />;
 }

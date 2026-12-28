@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api import accounts as accounts_api
 from app.api import analysis as analysis_api
+from app.api import comments as comments_api
 from app.api import groups as groups_api
 from app.api import health as health_api
 from app.api import hot_words as hot_words_api
@@ -69,6 +70,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(jobs_api.router)
     app.include_router(topics_api.router)
     app.include_router(topics_api.my_works_router)
+    app.include_router(comments_api.router)
+    app.include_router(comments_api.comments_router)
     return app
 
 

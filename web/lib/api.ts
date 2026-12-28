@@ -1992,3 +1992,211 @@ export interface MyWorkOption {
 export function listMyWorkOptions(): Promise<{ items: MyWorkOption[]; total: number }> {
   return apiFetch("/api/my-works", {}, { timeoutMs: 10_000 });
 }
+
+// --------------------------------------------------------------------------- 评论区挖掘（T6）
+
+export type CommentIntent = "demand" | "question" | "resonance" | "critique" | "meme" | "link_request" | "info" | "other";
+
+export interface CommentRecord {
+  id: string;
+  platform_comment_id: string;
+  parent_id: string | null;
+  author_name: string | null;
+  content: string;
+  digg_count: number;
+  reply_count: number;
+  ip_location: string | null;
+  publish_time: string | null;
+  is_author_reply: boolean;
+  intent_label: CommentIntent | null;
+  intent_label_method: "rule" | "llm" | "manual";
+  is_demand: boolean;
+  is_top_comment: boolean;
+  quote_mark: "golden_line" | "hook" | null;
+  cluster_id: string | null;
+  source: string;
+  fetched_at: string | null;
+  intent_label_label?: string | null;
+  replies?: CommentRecord[];
+  parent_preview?: { content: string; digg_count: number } | null;
+}
+
+export interface CommentListResult {
+  work_id: string;
+  view: "tree" | "replies";
+  items: CommentRecord[];
+  total: number;
+  matched_total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
+export interface CommentSyncStatus {
+  work_id: string;
+  status: "none" | "pending" | "running" | "done" | "failed";
+  error: string | null;
+  collected_total: number;
+  collected_main: number;
+  collected_replies: number;
+  collected_at: string | null;
+  replies_gap: boolean;
+  cluster_status: "none" | "pending" | "running" | "done" | "failed";
+  cluster_error: string | null;
+  cluster_at: string | null;
+}
+
+export interface CommentListQuery {
+  sort?: "digg_desc" | "time_desc" | "time_asc";
+  q?: string;
+  min_digg?: number | "";
+  only_replies?: boolean;
+  intent_label?: CommentIntent | "";
+  cluster_id?: string;
+  top_only?: boolean;
+  page?: number;
+  page_size?: number;
+}
+
+function commentQueryParams(query: CommentListQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.sort) params.set("sort", query.sort);
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.min_digg !== undefined && query.min_digg !== "") params.set("min_digg", String(query.min_digg));
+  if (query.only_replies) params.set("only_replies", "true");
+  if (query.intent_label) params.set("intent_label", query.intent_label);
+  if (query.cluster_id) params.set("cluster_id", query.cluster_id);
+  if (query.top_only) params.set("top_only", "true");
+  if (query.page) params.set("page", String(query.page));
+  if (query.page_size) params.set("page_size", String(query.page_size));
+  return params;
+}
+
+export function getCommentStatus(workId: string): Promise<CommentSyncStatus> {
+  return apiFetch<CommentSyncStatus>(`/api/works/${encodeURIComponent(workId)}/comments/status`, {}, { timeoutMs: 10_000 });
+}
+
+export function triggerCommentSync(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
+  return apiFetch(`/api/works/${encodeURIComponent(workId)}/comments/sync`, { method: "POST" }, { timeoutMs: 10_000 });
+}
+
+export function triggerCommentCluster(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
+  return apiFetch(`/api/works/${encodeURIComponent(workId)}/comments/cluster`, { method: "POST" }, { timeoutMs: 10_000 });
+}
+
+export function listWorkComments(workId: string, query: CommentListQuery = {}): Promise<CommentListResult> {
+  const qs = commentQueryParams(query).toString();
+  return apiFetch<CommentListResult>(`/api/works/${encodeURIComponent(workId)}/comments${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 10_000 });
+}
+
+export function buildCommentExportUrl(workId: string, query: CommentListQuery & { format?: "csv" | "xlsx"; mask?: boolean } = {}): string {
+  const params = commentQueryParams(query);
+  params.set("format", query.format ?? "csv");
+  if (query.mask) params.set("mask", "true");
+  return `${API_BASE_URL}/api/works/${encodeURIComponent(workId)}/comments/export?${params.toString()}`;
+}
+
+export interface CommentClusterInfo {
+  id: string;
+  label: string;
+  summary: string | null;
+  intent: CommentIntent | null;
+  intent_label: string | null;
+  comment_count: number;
+  ratio: number;
+  sample_comment_ids: string[];
+  samples: { id: string; platform_comment_id: string; content: string; digg_count: number; author_name: string | null; intent_label: string | null; intent_label_method: string; is_demand: boolean }[];
+  representative: { id: string; platform_comment_id: string; content: string; digg_count: number } | null;
+  model: string | null;
+  label_source: "rule" | "llm";
+  created_at: string;
+}
+
+export interface CommentDemand {
+  id: string;
+  demand_text: string;
+  demand_type: string;
+  demand_type_label: string;
+  mention_count: number;
+  representative_comment_id: string | null;
+  representative_platform_comment_id: string | null;
+  comment_ids: string[];
+  sample_comments: { id: string; platform_comment_id: string; content: string; digg_count: number; author_name: string | null }[];
+  generation_method: string;
+  created_at: string;
+}
+
+export interface CommentTopItem {
+  id: string;
+  platform_comment_id: string;
+  author_name: string | null;
+  content: string;
+  digg_count: number;
+  reply_count: number;
+  publish_time: string | null;
+  quote_mark: "golden_line" | "hook" | null;
+  intent_label: CommentIntent | null;
+  intent_label_method: "rule" | "llm" | "manual";
+}
+
+export interface CommentInsights extends CommentSyncStatus {
+  counts: { total: number; main: number; replies: number; effective_total: number; effective_main: number; high_like_threshold: number };
+  metrics: {
+    demand_density: number | null;
+    demand_main_count: number;
+    top_comment_count: number;
+    top_comment_rate: number | null;
+    top_ratio: number;
+    label_methods: { rule: number; llm: number };
+  };
+  intent_distribution: { intent: CommentIntent; label: string; count: number; ratio: number }[];
+  clusters: CommentClusterInfo[];
+  top_comments: CommentTopItem[];
+  demands: CommentDemand[];
+  prompts: { cluster: string };
+}
+
+export function getCommentInsights(workId: string): Promise<CommentInsights> {
+  return apiFetch<CommentInsights>(`/api/works/${encodeURIComponent(workId)}/comments/insights`, {}, { timeoutMs: 15_000 });
+}
+
+export interface CommentQARequest {
+  question: string;
+}
+
+export interface CommentQACitation {
+  index: number;
+  tag: string;
+  comment_id: string;
+  platform_comment_id: string;
+  content: string;
+  digg_count: number;
+  author_name: string | null;
+  publish_time: string | null;
+}
+
+export interface CommentQAResult {
+  work_id: string;
+  question: string;
+  prompt_version: string;
+  context_count: number;
+  answer: string;
+  refused: boolean;
+  citations: CommentQACitation[];
+  usage: { model: string; prompt_tokens: number; completion_tokens: number; total_tokens: number } | null;
+}
+
+export function askCommentQA(workId: string, question: string): Promise<CommentQAResult> {
+  return apiFetch<CommentQAResult>(
+    `/api/works/${encodeURIComponent(workId)}/comment-qa`,
+    { method: "POST", body: JSON.stringify({ question } satisfies CommentQARequest) },
+    { timeoutMs: 90_000 },
+  );
+}
+
+export function updateCommentQuoteMark(commentId: string, quoteMark: "golden_line" | "hook" | null): Promise<CommentRecord> {
+  return apiFetch<CommentRecord>(`/api/comments/${encodeURIComponent(commentId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ quote_mark: quoteMark }),
+  });
+}

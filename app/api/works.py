@@ -251,6 +251,12 @@ def recompute_work_metrics(work_id: str, request: Request) -> dict:
     thresholds = MetricThresholds.from_settings(request.app.state.settings)
     with _connect(request) as conn:
         result = compute_work_metrics(conn, normalized, thresholds=thresholds)
+        if result is not None:
+            from app.comments.service import maybe_auto_enqueue_comment_sync
+
+            maybe_auto_enqueue_comment_sync(
+                conn, [result], settings=request.app.state.settings, now=result.get("metrics_computed_at")
+            )
     if result is None:
         raise not_found("work", work_id)
     return {

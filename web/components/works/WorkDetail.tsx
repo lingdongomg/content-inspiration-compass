@@ -10,6 +10,7 @@ import {
   createJob,
   createWorkInspiration,
   getWork,
+  triggerCommentSync,
   updateWorkMarks,
   type AnalysisMark,
   type InspirationCard,
@@ -334,6 +335,26 @@ export function WorkDetailView({ workId }: { workId: string }) {
     },
     [busy, detail],
   );
+
+  const handleCollectComments = useCallback(async () => {
+    if (!detail || busy) return;
+    setBusy("job");
+    setActionError(null);
+    setNotice(null);
+    try {
+      const res = await triggerCommentSync(detail.id);
+      setNotice({
+        text: res.already_running
+          ? "该作品的评论采集任务已在进行中，可在评论洞察页查看进度。"
+          : "已提交评论采集任务（主评论 Top N + 二级回复，回复端点不可用时自动降级并标注缺口）；完成后可在评论洞察页查看洞察。",
+        href: `/comments?work=${detail.id}`,
+      });
+    } catch (err) {
+      setActionError(`提交评论采集失败：${errorMessage(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [busy, detail]);
 
   const handleBreakdownInspiration = useCallback((card: InspirationCard) => {
     setDetail((prev) =>
@@ -755,10 +776,15 @@ export function WorkDetailView({ workId }: { workId: string }) {
                 {detail.entries.comments.collected > 0 ? `已采 ${formatCount(detail.entries.comments.collected)} 条` : "未采集"}
               </span>
             </div>
-            <p className="mt-1.5 text-xs text-ink-3">聚类、需求清单、神评与带引用问答；未采集时可前往评论洞察页发起。</p>
-            <Link href={`/comments?work=${detail.id}`} className="btn-ghost mt-2 px-2.5 py-1 text-xs">
-              前往评论洞察 →
-            </Link>
+            <p className="mt-1.5 text-xs text-ink-3">聚类、需求清单、神评与带引用问答；未采集时可先点击「采集评论」入队。</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-primary px-2.5 py-1 text-xs" disabled={busy === "job"} onClick={() => void handleCollectComments()}>
+                采集评论
+              </button>
+              <Link href={`/comments?work=${detail.id}`} className="btn-ghost px-2.5 py-1 text-xs">
+                前往评论洞察 →
+              </Link>
+            </div>
           </div>
           <div className="rounded-lg border border-line p-3">
             <div className="flex items-center justify-between">

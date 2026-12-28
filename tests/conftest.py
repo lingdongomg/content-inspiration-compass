@@ -52,7 +52,8 @@ TEST_DB_NAME = "tracklens_test"
 TRUNCATE_SQL = (
     "TRUNCATE TABLE collection_attempts, collection_jobs, work_snapshots, works, accounts, hot_items, "
     "keyword_subscriptions, inspirations, work_transcripts, work_analyses, llm_usage, topics, my_works, "
-    "my_work_snapshots, activity_logs, comments, hot_words, groups, tracks RESTART IDENTITY CASCADE"
+    "my_work_snapshots, activity_logs, comment_clusters, comment_demands, comments, hot_words, groups, tracks "
+    "RESTART IDENTITY CASCADE"
 )
 
 

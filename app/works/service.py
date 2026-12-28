@@ -338,11 +338,15 @@ def run_work_metrics(
     result = compute_work_metrics(conn, work_id, now=current, thresholds=thresholds)
     if result is None:
         raise PermanentJobError(f"work not found: {work_id}")
+    from app.comments.service import maybe_auto_enqueue_comment_sync
+
+    comment_sync_enqueued = maybe_auto_enqueue_comment_sync(conn, [result], now=current)
     return HandlerResult(
         items_count=1,
         request_info={
             "work_metrics": {
                 **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in result.items()},
+                "comment_sync_enqueued": bool(comment_sync_enqueued),
             }
         },
     )
@@ -360,11 +364,15 @@ def run_metrics_recompute(
 
     current = ensure_utc(now)
     summary = recompute_all_metrics(conn, now=current, thresholds=thresholds)
+    from app.comments.service import maybe_auto_enqueue_comment_sync
+
+    comment_sync_enqueued = maybe_auto_enqueue_comment_sync(conn, summary.get("items", []), now=current)
     info = {
         key: (value.isoformat() if isinstance(value, datetime) else value)
         for key, value in summary.items()
         if key != "items"
     }
+    info["comment_sync_enqueued"] = len(comment_sync_enqueued)
     return HandlerResult(items_count=int(summary["total"]), request_info={"metrics_recompute": info})
 
 
