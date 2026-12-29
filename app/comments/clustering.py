@@ -43,6 +43,14 @@ MAX_SAMPLES_FOR_LLM = 8
 _STOPWORDS = frozenset(
     "的 了 是 我 你 他 她 它 我们 你们 他们 这 那 就 都 也 很 还 在 有 和 与 及 吗 呢 吧 啊 呀 哈 一个 这个 那个 什么 怎么 可以 没有 不是 真的 知道 觉得 因为 所以 但是 如果 就是 然后 还是 已经 一下 一些 这样 那样".split()
 )
+# 规则簇标签/需求词集噪声过滤：抖音表情文本（如 [捂脸][微笑]）、口语疑问/互动填充词；
+# 另外过滤形如 8e6 / 8ee6 的型号缩写噪声（数字+1~2 个字母+数字），避免规则标签出现不可读 token。
+_EMOJI_BRACKET_RE = re.compile(r"\[[^\[\]\s]{1,12}\]")
+_LABEL_FILLER_WORDS = frozenset(
+    "怎么样 为什么 为啥 如何 哪些 哪个 哪里 能不能 可不可以 有没有 是不是 总结 课代表 豆包 "
+    "捂脸 微笑 流泪 呲牙 大笑 泣不成声 发呆 灵机一动 思考 鼓掌 比心 给跪了 来看我 加油 玫瑰 爱心 奋斗 狗头 调皮 偷笑 害羞 难过 委屈 可怜 疑问 机智 打call 嘿哈 小鼓掌 捂脸哭 抠鼻 擦汗 翻白眼".split()
+)
+_MODEL_SHORTHAND_RE = re.compile(r"^\d+[a-z]{1,2}\d+$")
 _TOKEN_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]+")
 
 
@@ -56,13 +64,22 @@ def is_effective_comment(content: str | None) -> bool:
 
 
 def tokenize(text: str) -> list[str]:
+    cleaned = _EMOJI_BRACKET_RE.sub(" ", text or "")
     try:
         import jieba
 
-        words = [word.strip().lower() for word in jieba.cut(text or "")]
+        words = [word.strip().lower() for word in jieba.cut(cleaned)]
     except Exception:  # pragma: no cover - jieba 为必需依赖，此分支仅兜底
-        words = [token.lower() for token in _TOKEN_RE.findall(text or "")]
-    return [w for w in words if len(w) >= 2 and w not in _STOPWORDS and not w.isdigit()]
+        words = [token.lower() for token in _TOKEN_RE.findall(cleaned)]
+    return [
+        w
+        for w in words
+        if len(w) >= 2
+        and w not in _STOPWORDS
+        and w not in _LABEL_FILLER_WORDS
+        and not w.isdigit()
+        and not _MODEL_SHORTHAND_RE.match(w)
+    ]
 
 
 def _jaccard(a: set[str], b: set[str]) -> float:

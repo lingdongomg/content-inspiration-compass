@@ -292,6 +292,12 @@ async function main() {
       null,
       { timeout: 10000 },
     );
+    if (!myWorks.length) {
+      // 干净库（无演示数据）没有我的作品可关联：发布后应显示「尚未关联我的作品」提示，不校验复盘链接
+      await page.waitForFunction(() => document.body.innerText.includes("尚未关联我的作品"), null, { timeout: 8000 });
+      publishedOk = true;
+      return `选题「${titleNeedle}…」已发布（库内无我的作品，校验未关联提示）· ` + (await shot(page, "08-topic-published"));
+    }
     await page.getByRole("link", { name: /查看复盘 →/ }).first().waitFor({ state: "visible", timeout: 8000 });
     publishedOk = true;
     return `选题「${titleNeedle}…」已发布并关联我的作品 · ` + (await shot(page, "08-topic-published"));
@@ -301,12 +307,21 @@ async function main() {
   await step("我的账号概览 + 复盘详情（对标分位 / 时间线 / 标签 / 评论回流）", async () => {
     await page.goto(`${APP_URL}/me`, { waitUntil: "domcontentloaded" });
     await waitText(page, "我的账号复盘");
+    const target = myWorks.find((w) => (w.title || "").includes("爆款复盘")) || myWorks[0];
+    if (!target) {
+      // 干净库（无演示数据）没有「我的作品」：校验 /me 空态引导，不视为失败
+      await page.waitForFunction(
+        () => /尚未设置我的账号|还没有我的作品|暂无我的作品|请先导入/.test(document.body.innerText),
+        null,
+        { timeout: 12000 },
+      );
+      const emptyShot = await shot(page, "09-me-empty");
+      return `当前库无「我的作品」，已校验 /me 空态与绑定/导入引导 · ${emptyShot}`;
+    }
     await waitText(page, "我的作品");
     await waitText(page, "总播放量");
     await waitText(page, "超预期判定分布");
     const overviewShot = await shot(page, "09-me-overview");
-    const target = myWorks.find((w) => (w.title || "").includes("爆款复盘")) || myWorks[0];
-    if (!target) throw new Error("无我的作品（先导入我的作品）");
     await page.goto(`${APP_URL}/me?work=${target.id}`, { waitUntil: "domcontentloaded" });
     await waitText(page, "对标分位对比");
     await waitText(page, "T+1/3/7 快照与超预期判定");

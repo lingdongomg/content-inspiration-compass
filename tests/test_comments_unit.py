@@ -45,6 +45,11 @@ def test_demand_type_rule_and_effective_filter():
     assert clustering.is_effective_comment("  ！？ ") is False
     assert clustering.is_effective_comment(None) is False
     assert "教程" in clustering.tokenize("求 10 平米卧室改造教程！")
+    # 规则标签/需求词集噪声过滤：表情文本、口语疑问填充词、型号缩写噪声不进入 token
+    noisy = clustering.tokenize("骁龙8ee6翻车了[捂脸][微笑] 怎么样 8e6 有没有课代表")
+    assert "捂脸" not in noisy and "微笑" not in noisy and "怎么样" not in noisy and "课代表" not in noisy
+    assert "8ee6" not in noisy and "8e6" not in noisy
+    assert "骁龙8ee6翻车了" in noisy or any("骁龙" in token for token in noisy)
 
 
 def test_embeddings_deterministic_normalized_and_similarity():
