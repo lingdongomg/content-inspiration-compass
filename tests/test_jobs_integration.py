@@ -314,6 +314,35 @@ def _insert_account(conn, uid: str, *, role: str = "benchmark", status: str = "a
     return str(row[0])
 
 
+def test_demo_accounts_are_skipped_by_scheduled_collection_ticks(conn):
+    """is_demo 演示账号（无真实平台对象）不进入账号同步 / 作品发现 / 作品快照的定时调度。"""
+    real_id = _insert_account(conn, "MS4wLjABAAAA_real")
+    demo_id = _insert_account(conn, "t8_peer_demo")
+    conn.execute("UPDATE accounts SET is_demo = true WHERE id = %s", (demo_id,))
+    now = T0
+    for account_id, work_id in ((real_id, "w_real"), (demo_id, "w_demo")):
+        conn.execute(
+            "INSERT INTO works (platform, platform_work_id, account_id, first_seen_at) VALUES ('douyin', %s, %s, %s)",
+            (work_id, account_id, now - timedelta(hours=1)),
+        )
+
+    sync_jobs = enqueue_account_sync_tick(conn, now=now)
+    assert len(sync_jobs) == 1
+    assert conn.execute("SELECT target_id::text FROM collection_jobs WHERE id = %s", (sync_jobs[0],)).fetchone()[0] == real_id
+
+    discover_jobs = enqueue_work_discover_tick(conn, now=now)
+    assert len(discover_jobs) == 1
+    assert conn.execute("SELECT target_id::text FROM collection_jobs WHERE id = %s", (discover_jobs[0],)).fetchone()[0] == real_id
+
+    snapshot_jobs = enqueue_work_snapshot_tick(conn, now=now)
+    assert len(snapshot_jobs) == 1
+    snap_target = conn.execute(
+        "SELECT w.platform_work_id FROM collection_jobs j JOIN works w ON w.id::text = j.target_id WHERE j.id = %s",
+        (snapshot_jobs[0],),
+    ).fetchone()[0]
+    assert snap_target == "w_real"
+
+
 def test_hot_snapshot_tick_enqueues_once_while_active(conn):
     first = enqueue_hot_snapshot_tick(conn, now=T0)
     assert first is not None

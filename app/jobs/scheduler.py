@@ -34,8 +34,10 @@ SCHEDULER_TZ = "Asia/Shanghai"
 
 
 def _active_account_ids(conn: Any) -> list[str]:
+    # 演示/合成账号（is_demo）不参与任何定时采集调度：无真实平台对象，采集只会持续失败
     rows = conn.execute(
-        "SELECT id::text FROM accounts WHERE status = 'active' AND role <> 'dropped' AND build_status = 'ready' ORDER BY created_at ASC"
+        "SELECT id::text FROM accounts WHERE status = 'active' AND role <> 'dropped' AND build_status = 'ready' "
+        "AND NOT is_demo ORDER BY created_at ASC"
     ).fetchall()
     return [row[0] for row in rows]
 
@@ -146,7 +148,7 @@ def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> lis
         SELECT w.id::text
         FROM works w
         JOIN accounts a ON a.id = w.account_id
-        WHERE a.status = 'active' AND a.role <> 'dropped' AND a.build_status = 'ready'
+        WHERE a.status = 'active' AND a.role <> 'dropped' AND a.build_status = 'ready' AND NOT a.is_demo
           AND w.first_seen_at <= %s
           AND w.first_seen_at >= %s - interval '7 days'
           AND (

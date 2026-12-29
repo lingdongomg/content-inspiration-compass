@@ -11,6 +11,7 @@ import {
   createTopic,
   getCommentInsights,
   getCommentStatus,
+  getWork,
   listWorkComments,
   listWorks,
   triggerCommentCluster,
@@ -150,13 +151,58 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
 
   useEffect(() => {
     if (fixedWorkId) return;
-    listWorks({ page_size: 60 })
-      .then((res) => {
-        setWorks(res.items);
-        setWorkId((current) => current || res.items[0]?.id || "");
-      })
-      .catch(() => setWorks([]));
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await listWorks({ page_size: 60 });
+        if (cancelled) return;
+        let items: WorkListItem[] = res.items;
+        // 深链目标作品可能不在最近 60 条作品内：单独拉取并注入下拉，避免「下拉显示别的作品、数据却属于目标作品」的错位
+        const targetId = new URLSearchParams(window.location.search).get("work");
+        if (targetId && !items.some((work) => work.id === targetId)) {
+          try {
+            const target = await getWork(targetId);
+            if (cancelled) return;
+            items = [target, ...items];
+          } catch {
+            /* 目标作品不存在时保留最近列表，由状态/列表接口给出错误提示 */
+          }
+        }
+        if (cancelled) return;
+        setWorks(items);
+        setWorkId((current) => current || items[0]?.id || "");
+      } catch {
+        if (!cancelled) setWorks([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [fixedWorkId]);
+
+  const [workKeyword, setWorkKeyword] = useState("");
+  const [workSearching, setWorkSearching] = useState(false);
+  const [workSearchHint, setWorkSearchHint] = useState("");
+  // 下拉只预载最近 60 条作品；支持按标题/文案关键词检索并合并进候选，覆盖更早的作品
+  const handleWorkSearch = useCallback(async () => {
+    const keyword = workKeyword.trim();
+    if (!keyword) return;
+    setWorkSearching(true);
+    setWorkSearchHint("");
+    try {
+      const res = await listWorks({ q: keyword, page_size: 30 });
+      setWorks((prev) => {
+        const seen = new Set(prev.map((work) => work.id));
+        return [...prev, ...res.items.filter((work) => !seen.has(work.id))];
+      });
+      if (res.items.length === 1) setWorkId(res.items[0].id);
+      setWorkSearchHint(res.items.length ? `找到 ${res.items.length} 条，已加入下拉候选` : "未找到匹配作品");
+    } catch {
+      setWorkSearchHint("搜索失败，请稍后重试");
+    } finally {
+      setWorkSearching(false);
+    }
+  }, [workKeyword]);
 
   const loadStatus = useCallback(async () => {
     if (!workId) return;
@@ -530,6 +576,32 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                   ))}
                 </select>
               </label>
+              <label className="flex min-w-60 flex-col gap-1 text-[11px] text-ink-3">
+                搜索更多作品（加入下拉）
+                <span className="flex items-center gap-1.5">
+                  <input
+                    value={workKeyword}
+                    onChange={(event) => setWorkKeyword(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void handleWorkSearch();
+                      }
+                    }}
+                    placeholder="输入标题 / 文案关键词"
+                    className={clsx(INPUT_CLS, "w-full max-w-56")}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost whitespace-nowrap px-2.5 py-1.5 text-xs"
+                    disabled={workSearching || !workKeyword.trim()}
+                    onClick={() => void handleWorkSearch()}
+                  >
+                    {workSearching ? "搜索中…" : "搜索"}
+                  </button>
+                </span>
+              </label>
+              {workSearchHint ? <span className="pb-1.5 text-[11px] text-ink-3">{workSearchHint}</span> : null}
               {workId ? (
                 <Link href={`/works/${workId}`} className="btn-ghost px-2.5 py-1.5 text-xs">
                   打开作品详情 →

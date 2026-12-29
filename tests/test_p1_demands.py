@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
@@ -11,7 +13,13 @@ from app.config import Settings
 from app.demands.aggregation import is_similar, normalize_text
 from app.main import create_app
 
-NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)  # 东八区 2026-12-28 20:00（周一）
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def _week_start_of(dt: datetime) -> str:
+    """UTC 时间 → 其东八区所在周的周一（YYYY-MM-DD），用于动态断言周趋势分桶。"""
+    local = dt.astimezone(SHANGHAI)
+    return (local.date() - timedelta(days=local.weekday())).isoformat()
 
 
 def _client(test_dsn: str) -> TestClient:
@@ -65,11 +73,20 @@ def _seed(conn):
             (pid, work_id, content, digg, publish),
         ).fetchone()[0]
 
-    c1 = add_comment(w1, "c_1", "求详细装修预算表", 10, "2026-12-27T10:00:00+00:00")  # 上周（东八区 12-27 周日）
-    c2 = add_comment(w2, "c_2", "求一份装修预算表", 30, "2026-12-28T02:00:00+00:00")  # 本周一
-    c3 = add_comment(w1, "c_3", "为什么装修会超预算", 5, "2026-12-28T03:00:00+00:00")
-    c4 = add_comment(w3, "c_4", "求美食教程", 8, "2026-12-28T03:00:00+00:00")
-    c_old = add_comment(w1, "c_old", "求旧装修教程", 1, "2026-11-01T03:00:00+00:00")
+    # 时间相对「当前时刻」构造，保证任意日期/星期运行都落在同一窗口语义内：
+    # - 3 天前：近 30 天内、近 24h 外（周趋势里可能落在上周或本周，断言按实际周桶动态核对）
+    # - 1 小时前：近 24h 内（days=1 窄窗口命中）
+    # - 70 天前：30 天窗口外、180 天窗口内
+    now = datetime.now(timezone.utc)
+    t_prev = (now - timedelta(days=3)).isoformat()
+    t_recent = (now - timedelta(hours=1)).isoformat()
+    t_old = (now - timedelta(days=70)).isoformat()
+
+    c1 = add_comment(w1, "c_1", "求详细装修预算表", 10, t_prev)
+    c2 = add_comment(w2, "c_2", "求一份装修预算表", 30, t_recent)
+    c3 = add_comment(w1, "c_3", "为什么装修会超预算", 5, t_recent)
+    c4 = add_comment(w3, "c_4", "求美食教程", 8, t_recent)
+    c_old = add_comment(w1, "c_old", "求旧装修教程", 1, t_old)
 
     def add_demand(work_id: str, text: str, dtype: str, mention: int, cid: str, cids: list[str], created: str):
         conn.execute(
@@ -78,12 +95,25 @@ def _seed(conn):
             (work_id, text, dtype, mention, cid, cids, created),
         )
 
-    add_demand(w1, "求详细装修预算表", "tutorial", 1, c1, [c1], "2026-12-27T10:00:00+00:00")
-    add_demand(w2, "求一份装修预算表", "tutorial", 2, c2, [c2], "2026-12-28T02:00:00+00:00")
-    add_demand(w1, "为什么装修会超预算", "reason", 2, c3, [c3], "2026-12-28T03:00:00+00:00")
-    add_demand(w3, "求美食教程", "tutorial", 1, c4, [c4], "2026-12-28T03:00:00+00:00")
-    add_demand(w1, "求旧装修教程", "tutorial", 1, c_old, [c_old], "2026-11-01T03:00:00+00:00")
-    return {"t1": t1, "t2": t2, "w1": w1, "w2": w2, "c1": c1, "c2": c2, "c3": c3, "c4": c4}
+    add_demand(w1, "求详细装修预算表", "tutorial", 1, c1, [c1], t_prev)
+    add_demand(w2, "求一份装修预算表", "tutorial", 2, c2, [c2], t_recent)
+    add_demand(w1, "为什么装修会超预算", "reason", 2, c3, [c3], t_recent)
+    add_demand(w3, "求美食教程", "tutorial", 1, c4, [c4], t_recent)
+    add_demand(w1, "求旧装修教程", "tutorial", 1, c_old, [c_old], t_old)
+    return {
+        "t1": t1,
+        "t2": t2,
+        "w1": w1,
+        "w2": w2,
+        "c1": c1,
+        "c2": c2,
+        "c3": c3,
+        "c4": c4,
+        "now": now,
+        "t_c1": now - timedelta(days=3),
+        "t_c2": now - timedelta(hours=1),
+        "t_c3": now - timedelta(hours=1),
+    }
 
 
 def test_aggregate_merges_similar_and_isolates_track_and_window(conn, test_dsn):
@@ -112,11 +142,19 @@ def test_aggregate_merges_similar_and_isolates_track_and_window(conn, test_dsn):
     assert {c["comment_id"] for c in first["sample_comments"]} == {seed["c1"], seed["c2"]}
     trend = first["weekly_trend"]
     assert len(trend) == 8
-    assert trend[-1]["week_start"] == "2026-12-28" and trend[-1]["mentions"] == 2
-    assert trend[-2]["week_start"] == "2026-12-21" and trend[-2]["mentions"] == 1
+    week_starts = [item["week_start"] for item in trend]
+    assert week_starts == sorted(week_starts)
+    assert week_starts[-1] == _week_start_of(seed["now"])
+    # 按种子时间实际所在周桶动态核对（3 天前 + 1 小时前的两条教程需求）
+    expected_tutorial = Counter({_week_start_of(seed["t_c1"]): 1})
+    expected_tutorial[_week_start_of(seed["t_c2"])] += 2
+    actual_tutorial = {item["week_start"]: item["mentions"] for item in trend if item["mentions"]}
+    assert actual_tutorial == dict(expected_tutorial)
 
     assert second["demand_type"] == "reason" and second["mention_count"] == 2 and second["label"] == "为什么装修会超预算"
-    assert second["weekly_trend"][-1]["mentions"] == 2
+    assert {item["week_start"]: item["mentions"] for item in second["weekly_trend"] if item["mentions"]} == {
+        _week_start_of(seed["t_c3"]): 2
+    }
 
     # 另一个赛道只见自己的需求
     other = client.get("/api/demands/aggregate", params={"track_id": seed["t2"]}).json()
@@ -128,7 +166,7 @@ def test_aggregate_merges_similar_and_isolates_track_and_window(conn, test_dsn):
     assert no_track["totals"]["demands"] == 4 and no_track["totals"]["clusters"] == 3
     wide = client.get("/api/demands/aggregate", params={"days": 180, "track_id": seed["t1"]}).json()
     assert wide["totals"]["demands"] == 4
-    # 短窗口（days=1）只剩 12-28 当天的需求
+    # 短窗口（days=1）只剩近 24h 内的需求（1 小时前的 2 条；3 天前与 70 天前均在窗口外）
     narrow = client.get("/api/demands/aggregate", params={"days": 1, "track_id": seed["t1"], "limit": 1}).json()
     assert narrow["totals"]["demands"] == 2 and len(narrow["clusters"]) == 1
     assert narrow["totals"]["clusters"] == 1
@@ -152,13 +190,25 @@ def test_demand_trend_buckets_and_empty(conn, test_dsn):
     trend = client.get("/api/demands/trend", params={"track_id": seed["t1"], "weeks": 2})
     assert trend.status_code == 200, trend.text
     weeks = trend.json()["weeks"]
-    assert [w["week_start"] for w in weeks] == ["2026-12-21", "2026-12-28"]
-    assert weeks[0]["total"] == 1 and weeks[0]["by_type"]["tutorial"] == 1
-    assert weeks[1]["total"] == 4 and weeks[1]["by_type"]["tutorial"] == 2 and weeks[1]["by_type"]["reason"] == 2
+    cur_week = _week_start_of(seed["now"])
+    prev_week = (datetime.fromisoformat(cur_week) - timedelta(days=7)).date().isoformat()
+    assert [w["week_start"] for w in weeks] == [prev_week, cur_week]
+    # 按种子时间动态归桶：c1（3 天前）与 c2/c3（1 小时前）可能同周也可能跨周；total 为 mention_count 之和
+    expected = {prev_week: Counter(), cur_week: Counter()}
+    expected[_week_start_of(seed["t_c1"])]["tutorial"] += 1
+    expected[_week_start_of(seed["t_c2"])]["tutorial"] += 2
+    expected[_week_start_of(seed["t_c3"])]["reason"] += 2
+    for week in weeks:
+        exp = expected[week["week_start"]]
+        assert week["total"] == sum(exp.values())
+        assert week["by_type"]["tutorial"] == exp["tutorial"]
+        assert week["by_type"]["reason"] == exp["reason"]
+    assert sum(w["total"] for w in weeks) == 5
     assert set(weeks[0]["by_type"]) == {"tutorial", "link", "review", "same_style", "reason", "other"}
-    # weeks=8 时更早的空周补 0
+    # weeks=8 时更早的空周补 0（70 天前的旧需求在 8 周窗口外；上周/本周共 5 次提及）
     eight = client.get("/api/demands/trend", params={"track_id": seed["t1"]}).json()["weeks"]
     assert len(eight) == 8 and all(w["total"] == 0 for w in eight[:-2])
+    assert sum(w["total"] for w in eight) == 5
     assert client.get("/api/demands/trend", params={"weeks": 27}).status_code == 422
     assert client.get("/api/demands/trend", params={"track_id": "bad"}).status_code == 400
 
