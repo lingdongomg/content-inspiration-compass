@@ -468,3 +468,26 @@ def test_build_scheduler_registers_ticks_only_for_registered_handlers(conn, test
         assert {job.id for job in only_hot.get_jobs()} == {"tick_hot_snapshot"}
     finally:
         only_hot.shutdown(wait=False)
+
+
+def test_comment_sync_tick_enqueues_high_value_uncollected_works_with_quota(conn):
+    from app.config import Settings
+    from app.jobs.scheduler import enqueue_comment_sync_tick
+
+    account_id = _insert_account(conn, "sec_comment_auto")
+    for pid, comment_count, viral in (("cw_hi", 50, 88.0), ("cw_mid", 30, 70.0), ("cw_zero", 0, 99.0), ("cw_done", 20, 99.0)):
+        conn.execute(
+            "INSERT INTO works (platform, platform_work_id, account_id, comment_count, viral_index, comment_sync_status, publish_time) "
+            "VALUES ('douyin', %s, %s, %s, %s, %s, %s)",
+            (pid, account_id, comment_count, viral, "done" if pid == "cw_done" else "none", T0),
+        )
+    enqueued = enqueue_comment_sync_tick(conn, now=T0, settings=Settings(comment_daily_quota=1))
+    assert len(enqueued) == 1
+    job = conn.execute("SELECT target_type, job_type FROM collection_jobs WHERE job_type = 'comment_sync'").fetchone()
+    assert job == ("work", "comment_sync")
+    work_pid = conn.execute(
+        "SELECT w.platform_work_id FROM collection_jobs j JOIN works w ON w.id::text = j.target_id WHERE j.job_type = 'comment_sync'"
+    ).fetchone()[0]
+    assert work_pid == "cw_hi"  # 更高 BI 且评论数 >0、未采过；跳过 0 评论与已采作品
+    # 配额已用尽（同一自然日）：不再入队
+    assert enqueue_comment_sync_tick(conn, now=T0, settings=Settings(comment_daily_quota=1)) == []

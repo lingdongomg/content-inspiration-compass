@@ -180,6 +180,16 @@ def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> lis
     return enqueued
 
 
+def enqueue_comment_sync_tick(
+    conn: Any, *, now: datetime | None = None, settings: Any | None = None
+) -> list[str]:
+    """自动评论采集 tick：按爆款指数/互动量挑选未采评论的高价值作品入队 comment_sync（受每日配额约束）。"""
+    from app.comments import service as comment_service
+
+    result = comment_service.enqueue_auto_comment_sync(conn, now=now, settings=settings)
+    return list(result["enqueued"])
+
+
 def enqueue_group_recompute_tick(conn: Any, *, now: datetime | None = None) -> str | None:
     """入队一条全量智能分组重算任务（活跃期间同 dedupe_key 不重复）。"""
     return queue.enqueue(
@@ -346,6 +356,16 @@ def _run_metrics_recompute_tick(database_url: str) -> None:
         )
 
 
+def _run_comment_sync_tick(database_url: str) -> None:
+    with db.connect(database_url, connect_timeout=5) as conn:
+        enqueued = enqueue_comment_sync_tick(conn)
+    if enqueued:
+        logger.info(
+            "scheduler.enqueued",
+            extra={"event": "scheduler_enqueued", "tick": "tick_comment_sync", "enqueued": len(enqueued)},
+        )
+
+
 _TICK_SPECS = (
     ("hot_snapshot", "tick_hot_snapshot", _run_hot_snapshot_tick, {"minute": "*/30"}),
     ("hot_backfill", "tick_hot_backfill", _run_hot_backfill_tick, {"minute": "5"}),
@@ -358,6 +378,7 @@ _TICK_SPECS = (
     ("hot_words_compute", "tick_hot_words", _run_hot_words_tick, {"day_of_week": "mon", "hour": "1", "minute": "30"}),
     ("weekly_report", "tick_weekly_report", _run_weekly_report_tick, {"day_of_week": "mon", "hour": "8", "minute": "30"}),
     ("my_review_scan", "tick_my_review_scan", _run_my_review_scan_tick, {"hour": "4", "minute": "10"}),
+    ("comment_sync", "tick_comment_sync", _run_comment_sync_tick, {"hour": "*/6", "minute": "45"}),
 )
 
 

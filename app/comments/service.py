@@ -303,6 +303,69 @@ def maybe_auto_enqueue_comment_sync(
     return enqueued
 
 
+def enqueue_auto_comment_sync(
+    conn: Any,
+    *,
+    now: datetime | None = None,
+    settings: Settings | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """自动采集评论：按「爆款指数 → 互动量 → 发布时间」挑选尚未采过评论的高价值作品入队 comment_sync。
+
+    - 受每日配额 `comment_daily_quota` 约束（按 Asia/Shanghai 自然日统计已创建的 comment_sync 任务数）；
+    - 仅挑选 `comment_sync_status='none'` 且平台评论数 >0 的作品；
+    - 跳过演示账号（is_demo）、已弃用/非 active/未建档账号与 90 天窗口外作品；
+    - `limit` 可进一步限制本次入队数量（供手动「立即自动采集」使用）。
+    返回 {enqueued: [work_id...], used, quota, remaining}。
+    """
+    settings = settings or get_settings()
+    current = ensure_utc(now)
+    used = int(
+        conn.execute(
+            "SELECT count(*) FROM collection_jobs WHERE job_type = 'comment_sync' AND created_at >= %s",
+            (_shanghai_day_start(current),),
+        ).fetchone()[0]
+    )
+    quota = int(settings.comment_daily_quota)
+    batch = max(0, quota - used)
+    if limit is not None:
+        batch = min(batch, max(0, int(limit)))
+    if batch <= 0:
+        return {"enqueued": [], "used": used, "quota": quota, "remaining": 0}
+    rows = conn.execute(
+        """
+        SELECT w.id::text
+        FROM works w JOIN accounts a ON a.id = w.account_id
+        WHERE w.comment_sync_status = 'none'
+          AND COALESCE(w.comment_count, 0) > 0
+          AND a.status = 'active' AND a.role <> 'dropped' AND a.build_status = 'ready' AND NOT a.is_demo
+          AND (w.publish_time IS NULL OR (w.publish_time >= %s AND w.publish_time <= %s))
+        ORDER BY COALESCE(w.viral_index, -1) DESC, COALESCE(w.engagement, 0) DESC,
+                 w.publish_time DESC NULLS LAST, w.id ASC
+        LIMIT %s
+        """,
+        (current - timedelta(days=90), current, batch),
+    ).fetchall()
+    enqueued: list[str] = []
+    for (work_id,) in rows:
+        job_id = queue.enqueue(
+            conn,
+            job_type=queue.JOB_COMMENT_SYNC,
+            target_type="work",
+            target_id=work_id,
+            dedupe_key=f"comment_sync:{work_id}",
+            priority=queue.JOB_PRIORITIES[queue.JOB_COMMENT_SYNC],
+            now=current,
+        )
+        if job_id is None:
+            continue
+        conn.execute(
+            "UPDATE works SET comment_sync_status = 'pending', comment_sync_error = NULL WHERE id = %s", (work_id,)
+        )
+        enqueued.append(work_id)
+    return {"enqueued": enqueued, "used": used + len(enqueued), "quota": quota, "remaining": max(0, quota - used - len(enqueued))}
+
+
 def recompute_top_comments(conn: Any, work_id: str, *, ratio: float | None = None) -> int:
     """物化神评标记：主评论、非作者回复、作品点赞 > 0 且 评论点赞 ≥ 作品点赞 × 5%。返回神评数。"""
     settings = get_settings()
@@ -389,6 +452,41 @@ def _mark_sync_failed(conn: Any, work_id: str, reason: str) -> None:
         logger.exception("comment_sync.mark_failed_error", extra={"event": "comment_sync_mark_failed_error", "work_id": work_id})
 
 
+# 二级回复端点风控熔断（评论采集批处理保护）：命中风控后一段时间内 comment_sync 不再尝试回复端点，
+# 直接按「主评论 + 缺口标注」降级，避免每次回复尝试冷却采集身份导致后续整批主评论采集失败。
+REPLIES_BACKOFF_KEY = "comment.replies_backoff_until"
+REPLIES_BACKOFF_MINUTES = 360
+
+
+def _replies_backoff_until(conn: Any) -> datetime | None:
+    try:
+        row = conn.execute(
+            "SELECT value #>> '{}' FROM app_settings WHERE key = %s", (REPLIES_BACKOFF_KEY,)
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - 配置表不可用时不阻断采集
+        return None
+    if row is None or not row[0]:
+        return None
+    try:
+        return ensure_utc(datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _set_replies_backoff(conn: Any, until: datetime) -> None:
+    conn.execute(
+        """
+        INSERT INTO app_settings (key, value, updated_at) VALUES (%s, to_jsonb(%s::text), now())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+        """,
+        (REPLIES_BACKOFF_KEY, ensure_utc(until).isoformat()),
+    )
+
+
+def _clear_replies_backoff(conn: Any) -> None:
+    conn.execute("DELETE FROM app_settings WHERE key = %s", (REPLIES_BACKOFF_KEY,))
+
+
 def run_comment_sync(
     conn: Any,
     job: JobRow,
@@ -441,6 +539,16 @@ def run_comment_sync(
         reply_limit = max(0, int(settings.comment_reply_limit))
         if settings.comment_replies_enabled and reply_limit > 0:
             targets = [item for item in main_items if int(item.reply_count or 0) > 0]
+            backoff_until = _replies_backoff_until(conn)
+            if backoff_until is not None and backoff_until > current:
+                # 回复端点处于风控熔断期：本批直接降级，不消耗主评论采集身份
+                if targets:
+                    reply_gap = True
+                logger.info(
+                    "comment_sync.replies_backoff_skip",
+                    extra={"event": "comment_sync_replies_backoff_skip", "work_id": work_id, "until": backoff_until.isoformat()},
+                )
+                targets = []
             for main in targets:
                 try:
                     reply_page = adapter.fetch_comment_replies(
@@ -449,6 +557,7 @@ def run_comment_sync(
                 except (CapabilityNotConfiguredError, CollectorError) as exc:
                     # T1-F1 已知限制：二级回复端点可能 502 风控；降级为主评论 + 缺口标注，不让整任务失败
                     reply_gap = True
+                    _set_replies_backoff(conn, current + timedelta(minutes=REPLIES_BACKOFF_MINUTES))
                     logger.warning(
                         "comment_sync.replies_unavailable",
                         extra={
@@ -456,9 +565,11 @@ def run_comment_sync(
                             "work_id": work_id,
                             "comment_id": str(main.comment_id),
                             "error": type(exc).__name__,
+                            "code": getattr(exc, "code", None),
                         },
                     )
                     break
+                _clear_replies_backoff(conn)
                 collected = 0
                 for reply in list(getattr(reply_page, "items", None) or []):
                     if str(reply.comment_id) == str(main.comment_id):
@@ -634,6 +745,7 @@ def run_comment_replies_sync(
                             "code": getattr(exc, "code", None),
                         },
                     )
+                    _set_replies_backoff(conn, current + timedelta(minutes=REPLIES_BACKOFF_MINUTES))
                     raise
                 collected = 0
                 for reply in list(getattr(reply_page, "items", None) or []):
@@ -662,6 +774,8 @@ def run_comment_replies_sync(
                 """,
                 (current, bool(reply_gap), work_id),
             )
+        if not reply_gap:
+            _clear_replies_backoff(conn)
         info = {
             "work_id": work_id,
             "targets": len(targets),
@@ -938,6 +1052,204 @@ def export_work_comments(
     }
 
 
+_ALL_COMMENT_COLUMNS = (
+    _COMMENT_COLUMNS
+    + ", c.work_id::text, w.title, w.platform_work_id, a.nickname"
+)
+_ALL_COMMENT_KEYS = _COMMENT_KEYS + ("work_id", "work_title", "work_platform_work_id", "work_author")
+
+
+def _all_filter_conditions(
+    *,
+    q: str | None = None,
+    min_digg: int | None = None,
+    intent_label: str | None = None,
+    top_only: bool = False,
+    only_replies: bool = False,
+) -> tuple[list[str], list[Any]]:
+    conditions = ["1=1"]
+    params: list[Any] = []
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        conditions.append("(c.content ILIKE %s OR COALESCE(c.author_name, '') ILIKE %s OR COALESCE(w.title, '') ILIKE %s)")
+        params.extend([like, like, like])
+    if min_digg is not None:
+        conditions.append("c.digg_count >= %s")
+        params.append(int(min_digg))
+    if intent_label:
+        if intent_label not in INTENTS:
+            raise ValueError(f"不支持的意图标签：{intent_label!r}")
+        conditions.append("c.intent_label = %s")
+        params.append(intent_label)
+    if top_only:
+        conditions.append("c.is_top_comment = true")
+    if only_replies:
+        conditions.append("c.parent_id IS NOT NULL")
+    return conditions, params
+
+
+def _all_comment_summary(conn: Any) -> dict[str, Any]:
+    row = conn.execute(
+        """
+        SELECT count(*)::int,
+               count(*) FILTER (WHERE c.parent_id IS NULL)::int,
+               count(*) FILTER (WHERE c.parent_id IS NOT NULL)::int,
+               count(DISTINCT c.work_id)::int,
+               (SELECT count(*)::int FROM works)
+        FROM comments c
+        """
+    ).fetchone()
+    intent_rows = conn.execute(
+        "SELECT COALESCE(c.intent_label, 'other'), count(*)::int FROM comments c GROUP BY 1"
+    ).fetchall()
+    counts = {str(row[0]): int(row[1]) for row in intent_rows}
+    total = int(row[0] or 0)
+    distribution = [
+        {
+            "intent": name,
+            "label": INTENT_LABELS.get(name, name),
+            "count": counts.get(name, 0),
+            "ratio": round(counts.get(name, 0) / total, 4) if total else 0.0,
+        }
+        for name in INTENTS
+    ]
+    return {
+        "total_comments": total,
+        "main_comments": int(row[1] or 0),
+        "reply_comments": int(row[2] or 0),
+        "works_with_comments": int(row[3] or 0),
+        "total_works": int(row[4] or 0),
+        "intent_distribution": distribution,
+    }
+
+
+def list_all_comments(
+    conn: Any,
+    *,
+    sort: str = "digg_desc",
+    q: str | None = None,
+    min_digg: int | None = None,
+    only_replies: bool = False,
+    intent_label: str | None = None,
+    top_only: bool = False,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """全部作品评论（跨作品扁平列表，主评论与二级回复同列），带全局统计摘要。"""
+    if sort not in _SORT_SQL:
+        raise ValueError(f"不支持的排序：{sort!r}（允许 digg_desc / time_desc / time_asc）")
+    if page < 1 or page_size < 1 or page_size > MAX_COMMENT_PAGE_SIZE:
+        raise ValueError(f"page 需 ≥1，page_size 需在 1–{MAX_COMMENT_PAGE_SIZE} 之间")
+    conditions, params = _all_filter_conditions(
+        q=q, min_digg=min_digg, intent_label=intent_label, top_only=top_only, only_replies=only_replies
+    )
+    where_sql = " AND ".join(conditions)
+    from_sql = "FROM comments c JOIN works w ON w.id = c.work_id JOIN accounts a ON a.id = w.account_id"
+    matched_total = int(conn.execute(f"SELECT count(*) {from_sql} WHERE {where_sql}", params).fetchone()[0])
+    rows = conn.execute(
+        f"SELECT {_ALL_COMMENT_COLUMNS} {from_sql} WHERE {where_sql} ORDER BY {_SORT_SQL[sort]} LIMIT %s OFFSET %s",
+        [*params, page_size, (page - 1) * page_size],
+    ).fetchall()
+    items = [_serialize_comment(row, _ALL_COMMENT_KEYS) for row in rows]
+    return {
+        "view": "all",
+        "items": items,
+        "total": matched_total,
+        "matched_total": matched_total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (matched_total + page_size - 1) // page_size if matched_total else 0,
+        "summary": _all_comment_summary(conn),
+    }
+
+
+def export_all_comments(
+    conn: Any,
+    *,
+    fmt: str = "csv",
+    mask: bool = False,
+    sort: str = "digg_desc",
+    q: str | None = None,
+    min_digg: int | None = None,
+    only_replies: bool = False,
+    intent_label: str | None = None,
+    top_only: bool = False,
+) -> dict[str, Any]:
+    """导出全部作品评论（扁平行，支持 CSV/XLSX 与脱敏）。"""
+    if fmt not in ("csv", "xlsx"):
+        raise ValueError("format 仅支持 csv 或 xlsx")
+    if sort not in _SORT_SQL:
+        raise ValueError(f"不支持的排序：{sort!r}")
+    conditions, params = _all_filter_conditions(
+        q=q, min_digg=min_digg, intent_label=intent_label, top_only=top_only, only_replies=only_replies
+    )
+    from_sql = "FROM comments c JOIN works w ON w.id = c.work_id JOIN accounts a ON a.id = w.account_id"
+    rows = conn.execute(
+        f"SELECT {_ALL_COMMENT_COLUMNS} {from_sql} WHERE {' AND '.join(conditions)} "
+        f"ORDER BY {_SORT_SQL[sort]} LIMIT %s",
+        [*params, MAX_EXPORT_ROWS + 1],
+    ).fetchall()
+    if len(rows) > MAX_EXPORT_ROWS:
+        raise ValueError(f"导出超过 {MAX_EXPORT_ROWS} 行上限，请缩小筛选范围")
+    items = [_serialize_comment(row, _ALL_COMMENT_KEYS) for row in rows]
+    header = ["所属作品", "作品ID", "评论ID", "父评论ID", "层级", "评论者", "正文", "点赞数", "回复数", "IP属地", "发布时间", "作者回复", "意图标签", "标注方式", "是否需求", "是否神评", "引用标记"]
+    table: list[list[Any]] = []
+    for index, item in enumerate(items, start=1):
+        level = "二级回复" if item["parent_id"] else "主评论"
+        author = "匿名用户" if mask else (item["author_name"] or "")
+        row = [
+            item.get("work_title") or "",
+            item.get("work_platform_work_id") or "",
+            item["platform_comment_id"],
+            item["parent_id"] or "",
+            level,
+            author,
+            item["content"],
+            int(item["digg_count"] or 0),
+            int(item["reply_count"] or 0),
+            item["ip_location"] or "",
+            item["publish_time"].isoformat() if isinstance(item["publish_time"], datetime) else "",
+            "是" if item["is_author_reply"] else "否",
+            INTENT_LABELS.get(item["intent_label"] or "", item["intent_label"] or ""),
+            item["intent_label_method"] or "rule",
+            "是" if item["is_demand"] else "否",
+            "是" if item["is_top_comment"] else "否",
+            item["quote_mark"] or "",
+        ]
+        if mask:
+            row[2] = f"R{index:04d}"
+            row[3] = "" if not item["parent_id"] else "（已脱敏）"
+        table.append(row)
+    if fmt == "csv":
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(table)
+        data = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+        media_type = "text/csv; charset=utf-8"
+        suffix = "csv"
+    else:
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "comments"
+        sheet.append(header)
+        for row in table:
+            sheet.append(row)
+        output = io.BytesIO()
+        workbook.save(output)
+        data = output.getvalue()
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        suffix = "xlsx"
+    return {
+        "filename": f"comments_all{'_masked' if mask else ''}.{suffix}",
+        "media_type": media_type,
+        "content": data,
+        "rows": len(table),
+    }
+
+
 def update_comment_quote_mark(conn: Any, comment_id: str, quote_mark: str | None) -> dict[str, Any] | None:
     """标记评论为「可复用金句 / 钩子」（quote_mark ∈ golden_line / hook / null）。"""
     if quote_mark not in (None, "golden_line", "hook"):
@@ -955,7 +1267,8 @@ def update_comment_quote_mark(conn: Any, comment_id: str, quote_mark: str | None
 __all__ = [
     "INTENTS", "INTENT_LABELS", "DEMAND_INTENTS", "DEMAND_TYPE_LABELS", "SHANGHAI",
     "classify_intent_rule", "demand_type_rule",
-    "get_comment_status", "enqueue_comment_sync", "maybe_auto_enqueue_comment_sync",
+    "get_comment_status", "enqueue_comment_sync", "maybe_auto_enqueue_comment_sync", "enqueue_auto_comment_sync",
     "recompute_top_comments", "run_comment_sync",
-    "list_work_comments", "export_work_comments", "update_comment_quote_mark",
+    "list_work_comments", "export_work_comments", "list_all_comments", "export_all_comments",
+    "update_comment_quote_mark",
 ]

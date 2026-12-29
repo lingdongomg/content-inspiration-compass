@@ -758,3 +758,92 @@ def test_comment_qa_with_citations_refusal_budget_and_usage(conn, test_dsn, monk
     assert client.post(f"/api/works/{work_id}/comment-qa", json={"question": "x" * 501}).status_code == 422
     assert client.post(f"/api/works/{uuid.uuid4()}/comment-qa", json={"question": "在要什么"}).status_code == 404
     assert client.post("/api/works/not-a-uuid/comment-qa", json={"question": "在要什么"}).status_code == 404
+
+
+# --------------------------------------------------------------------------- 全部评论视图 / 自动采集 / 回复熔断
+
+
+def test_all_comments_list_export_and_auto_collect_api(conn, test_dsn):
+    account_id = _insert_account(conn, "t6_all", sec_uid="author_all")
+    work_a = _insert_work(conn, account_id, "t6_all_w1", digg=50000, title="芯片横评")
+    work_b = _insert_work(conn, account_id, "t6_all_w2", digg=8000, title="AI 工具测评")
+    conn.execute("UPDATE works SET viral_index = 60 WHERE id = %s", (work_a,))
+    conn.execute("UPDATE works SET viral_index = 99 WHERE id = %s", (work_b,))
+    _insert_comment(conn, work_a, "ac1", "求横评数据表链接", digg=300, reply_count=1, publish_time=NOW)
+    _insert_comment(conn, work_a, "ar1", "同求数据表", digg=20, parent="ac1", publish_time=NOW)
+    _insert_comment(conn, work_b, "bc1", "这个 AI 工具叫什么", digg=120, publish_time=NOW)
+    client = _client(test_dsn)
+
+    body = client.get("/api/comments").json()
+    assert body["view"] == "all" and body["matched_total"] == 3 and len(body["items"]) == 3
+    summary = body["summary"]
+    assert summary["total_comments"] == 3 and summary["main_comments"] == 2 and summary["reply_comments"] == 1
+    assert summary["works_with_comments"] == 2 and summary["total_works"] == 2
+    first = body["items"][0]
+    assert first["platform_comment_id"] == "ac1" and first["work_title"] == "芯片横评" and first["work_author"] == "账号-t6_all"
+
+    only_replies = client.get("/api/comments", params={"only_replies": True}).json()
+    assert [item["platform_comment_id"] for item in only_replies["items"]] == ["ar1"]
+    searched = client.get("/api/comments", params={"q": "芯片横评"}).json()
+    assert searched["matched_total"] == 2
+    high = client.get("/api/comments", params={"min_digg": 100}).json()
+    assert {item["platform_comment_id"] for item in high["items"]} == {"ac1", "bc1"}
+    assert client.get("/api/comments", params={"sort": "bad"}).status_code == 400
+    assert client.get("/api/comments", params={"page_size": 101}).status_code == 422
+    assert client.get("/api/comments", params={"intent_label": "nope"}).status_code == 400
+
+    csv_resp = client.get("/api/comments/export")
+    assert csv_resp.status_code == 200 and csv_resp.headers["x-export-rows"] == "3"
+    text = csv_resp.content.decode("utf-8-sig")
+    assert "所属作品" in text and "作品ID" in text and "芯片横评" in text
+    masked = client.get("/api/comments/export", params={"mask": True}).content.decode("utf-8-sig")
+    assert "账号-t6_all" not in masked and "R0001" in masked
+    xlsx_resp = client.get("/api/comments/export", params={"format": "xlsx"})
+    assert xlsx_resp.status_code == 200 and xlsx_resp.headers["x-export-rows"] == "3"
+
+    # 自动采集：仅挑 comment_sync_status='none' 且评论数>0 的作品，按 BI 降序；受配额/limit 约束
+    conn.execute("UPDATE works SET comment_count = 100, comment_sync_status = 'none' WHERE id IN (%s, %s)", (work_a, work_b))
+    first_auto = client.post("/api/comments/auto-collect", json={"limit": 1})
+    assert first_auto.status_code == 200
+    result = first_auto.json()
+    assert result["enqueued"] == [work_b] and result["used"] == 1
+    assert conn.execute("SELECT comment_sync_status FROM works WHERE id = %s", (work_b,)).fetchone()[0] == "pending"
+    second_auto = client.post("/api/comments/auto-collect", json={}).json()
+    assert second_auto["enqueued"] == [work_a]
+    third_auto = client.post("/api/comments/auto-collect", json={}).json()
+    assert third_auto["enqueued"] == []
+    assert conn.execute("SELECT count(*) FROM collection_jobs WHERE job_type = 'comment_sync'").fetchone()[0] == 2
+
+
+def test_comment_sync_replies_backoff_skips_reply_endpoint_after_risk_control(conn):
+    account_id = _insert_account(conn, "t6_backoff")
+    work_1 = _insert_work(conn, account_id, "t6_bo_w1", digg=10000)
+    work_2 = _insert_work(conn, account_id, "t6_bo_w2", digg=10000)
+    work_3 = _insert_work(conn, account_id, "t6_bo_w3", digg=10000)
+    fail_adapter = _FakeCommentAdapter(
+        main_items=[_item("b1", "t6_bo_w1", "求教程", digg=100, reply_count=3)],
+        fail_replies=CollectorError(code="UPSTREAM_RISK_CONTROL", message="risk control", retryable=True),
+    )
+    res1 = comment_service.run_comment_sync(conn, _job(queue.JOB_COMMENT_SYNC, work_1), adapter=fail_adapter, now=NOW)
+    assert res1.request_info["comment_sync"]["reply_gap"] is True
+    assert len(fail_adapter.reply_calls) == 1
+    until = conn.execute("SELECT value #>> '{}' FROM app_settings WHERE key = %s", (comment_service.REPLIES_BACKOFF_KEY,)).fetchone()
+    assert until is not None and until[0]
+
+    # 熔断期内：不再调用回复端点（避免冷却主评论采集身份），主评论照常采集并标注缺口
+    from datetime import timedelta
+
+    ok_adapter = _FakeCommentAdapter(
+        main_items=[_item("b2", "t6_bo_w2", "求链接", digg=90, reply_count=2)],
+        replies={"b2": [_item("br2", "t6_bo_w2", "链接在主页", digg=5, parent="b2")]},
+    )
+    res2 = comment_service.run_comment_sync(conn, _job(queue.JOB_COMMENT_SYNC, work_2), adapter=ok_adapter, now=NOW + timedelta(minutes=5))
+    assert res2.request_info["comment_sync"]["reply_gap"] is True and ok_adapter.reply_calls == []
+    assert conn.execute("SELECT count(*) FROM comments WHERE work_id = %s AND parent_id IS NULL", (work_2,)).fetchone()[0] == 1
+
+    # 熔断过期后恢复尝试，成功后清除熔断键
+    res3 = comment_service.run_comment_sync(
+        conn, _job(queue.JOB_COMMENT_SYNC, work_3), adapter=ok_adapter, now=NOW + timedelta(minutes=361)
+    )
+    assert res3.request_info["comment_sync"]["reply_gap"] is False and len(ok_adapter.reply_calls) == 1
+    assert conn.execute("SELECT 1 FROM app_settings WHERE key = %s", (comment_service.REPLIES_BACKOFF_KEY,)).fetchone() is None

@@ -99,5 +99,5 @@ def conn(test_dsn):
         connection.execute("DELETE FROM tags WHERE kind = 'custom'")
         connection.execute("DELETE FROM groups")
         connection.execute("DELETE FROM tracks")
-        connection.execute("DELETE FROM app_settings WHERE key = 'me.active_account_id'")
+        connection.execute("DELETE FROM app_settings WHERE key IN ('me.active_account_id', 'comment.replies_backoff_until')")
         yield connection

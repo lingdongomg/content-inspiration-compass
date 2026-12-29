@@ -2269,6 +2269,52 @@ export function buildCommentExportUrl(workId: string, query: CommentListQuery & 
   return `${API_BASE_URL}/api/works/${encodeURIComponent(workId)}/comments/export?${params.toString()}`;
 }
 
+export interface GlobalCommentRecord extends CommentRecord {
+  work_id: string;
+  work_title: string | null;
+  work_platform_work_id: string;
+  work_author: string | null;
+}
+
+export interface GlobalCommentSummary {
+  total_comments: number;
+  main_comments: number;
+  reply_comments: number;
+  works_with_comments: number;
+  total_works: number;
+  intent_distribution: { intent: CommentIntent; label: string; count: number; ratio: number }[];
+}
+
+export interface GlobalCommentListResult {
+  view: "all";
+  items: GlobalCommentRecord[];
+  total: number;
+  matched_total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  summary: GlobalCommentSummary;
+}
+
+export function listAllComments(query: CommentListQuery = {}): Promise<GlobalCommentListResult> {
+  const qs = commentQueryParams(query).toString();
+  return apiFetch<GlobalCommentListResult>(`/api/comments${qs ? `?${qs}` : ""}`, {}, { timeoutMs: 15_000 });
+}
+
+export function buildAllCommentsExportUrl(query: CommentListQuery & { format?: "csv" | "xlsx"; mask?: boolean } = {}): string {
+  const params = commentQueryParams(query);
+  params.set("format", query.format ?? "csv");
+  if (query.mask) params.set("mask", "true");
+  return `${API_BASE_URL}/api/comments/export?${params.toString()}`;
+}
+
+export function triggerAutoCollectComments(limit?: number): Promise<{ enqueued: string[]; used: number; quota: number; remaining: number }> {
+  return apiFetch(`/api/comments/auto-collect`, {
+    method: "POST",
+    body: JSON.stringify(limit ? { limit } : {}),
+  }, { timeoutMs: 15_000 });
+}
+
 export interface CommentClusterInfo {
   id: string;
   label: string;

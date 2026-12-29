@@ -33,6 +33,10 @@ class CommentPatchRequest(BaseModel):
     quote_mark: Literal["golden_line", "hook"] | None = None
 
 
+class AutoCollectRequest(BaseModel):
+    limit: int | None = Field(default=None, ge=1, le=100)
+
+
 def _connect(request: Request):
     return db.connect(request.app.state.settings.database_url, connect_timeout=3)
 
@@ -289,6 +293,74 @@ def work_comment_qa(work_id: str, payload: CommentQARequest, request: Request) -
     if result is None:
         raise not_found("work", work_id)
     return result
+
+
+@comments_router.get("")
+def list_all_comments(
+    request: Request,
+    sort: str = Query(default="digg_desc", description="digg_desc / time_desc / time_asc"),
+    q: str | None = Query(default=None, max_length=100),
+    min_digg: int | None = Query(default=None, ge=0),
+    only_replies: bool = Query(default=False, description="仅看二级回复"),
+    intent_label: str | None = Query(default=None),
+    top_only: bool = Query(default=False, description="仅看神评候选"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    """全部作品评论（跨作品扁平列表）：支持排序/搜索/高赞阈值/意图/仅回复/神评筛选，并返回全局统计摘要。"""
+    with _connect(request) as conn:
+        try:
+            return comment_service.list_all_comments(
+                conn,
+                sort=sort,
+                q=q,
+                min_digg=min_digg,
+                only_replies=only_replies,
+                intent_label=intent_label,
+                top_only=top_only,
+                page=page,
+                page_size=page_size,
+            )
+        except ValueError as exc:
+            raise bad_request(str(exc)) from None
+
+
+@comments_router.get("/export")
+def export_all_comments(
+    request: Request,
+    format: str = Query(default="csv", description="csv / xlsx"),
+    mask: bool = Query(default=False, description="脱敏：隐藏评论者昵称与平台评论 ID"),
+    sort: str = Query(default="digg_desc"),
+    q: str | None = Query(default=None, max_length=100),
+    min_digg: int | None = Query(default=None, ge=0),
+    only_replies: bool = Query(default=False),
+    intent_label: str | None = Query(default=None),
+    top_only: bool = Query(default=False),
+) -> Response:
+    """导出全部作品评论（沿用列表筛选条件；CSV/XLSX/脱敏）。"""
+    with _connect(request) as conn:
+        try:
+            result = comment_service.export_all_comments(
+                conn, fmt=format, mask=mask, sort=sort, q=q, min_digg=min_digg,
+                only_replies=only_replies, intent_label=intent_label, top_only=top_only,
+            )
+        except ValueError as exc:
+            raise bad_request(str(exc)) from None
+    headers = {
+        "Content-Disposition": f'attachment; filename="{result["filename"]}"',
+        "X-Export-Rows": str(result["rows"]),
+    }
+    return Response(content=result["content"], media_type=result["media_type"], headers=headers)
+
+
+@comments_router.post("/auto-collect")
+def auto_collect_comments(request: Request, payload: AutoCollectRequest | None = None) -> dict:
+    """自动采集高价值作品评论（按爆款指数→互动量→发布时间挑选未采作品，受每日配额约束）。"""
+    limit = payload.limit if payload is not None else None
+    with _connect(request) as conn:
+        return comment_service.enqueue_auto_comment_sync(
+            conn, settings=request.app.state.settings, limit=limit
+        )
 
 
 @comments_router.patch("/{comment_id}")

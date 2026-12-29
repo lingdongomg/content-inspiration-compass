@@ -6,14 +6,17 @@ import clsx from "clsx";
 import { ErrorBlock } from "@/components/ui/AsyncStates";
 import {
   askCommentQA,
+  buildAllCommentsExportUrl,
   buildCommentExportUrl,
   createInspiration,
   createTopic,
   getCommentInsights,
   getCommentStatus,
   getWork,
+  listAllComments,
   listWorkComments,
   listWorks,
+  triggerAutoCollectComments,
   triggerCommentCluster,
   triggerCommentRepliesSync,
   triggerCommentSync,
@@ -25,6 +28,8 @@ import {
   type CommentQAResult,
   type CommentRecord,
   type CommentSyncStatus,
+  type GlobalCommentListResult,
+  type GlobalCommentRecord,
   type WorkListItem,
 } from "@/lib/api";
 import { errorMessage, formatCount, formatDateTime } from "@/lib/format";
@@ -111,6 +116,10 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   const [listData, setListData] = useState<CommentListResult | null>(null);
   const [listError, setListError] = useState<unknown>(null);
   const [listLoading, setListLoading] = useState(false);
+  const [allListData, setAllListData] = useState<GlobalCommentListResult | null>(null);
+  const [allListError, setAllListError] = useState<unknown>(null);
+  const [allListLoading, setAllListLoading] = useState(false);
+  const [autoCollectBusy, setAutoCollectBusy] = useState(false);
 
   const [filters, setFilters] = useState<CommentListQuery>({ ...DEFAULT_FILTERS });
   const [qInput, setQInput] = useState("");
@@ -134,6 +143,8 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   const prevSyncRef = useRef<string | null>(null);
   const prevRepliesRef = useRef<string | null>(null);
   const prevClusterRef = useRef<string | null>(null);
+  // 非嵌入式场景下 workId 为空 = 「全部作品评论」模式
+  const isAllMode = !fixedWorkId && !workId;
 
   // 深链：/comments?work=<uuid>；嵌入式（fixedWorkId）直接使用传入作品
   useEffect(() => {
@@ -170,7 +181,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
         }
         if (cancelled) return;
         setWorks(items);
-        setWorkId((current) => current || items[0]?.id || "");
+        // 默认不自动选中第一条作品：未指定 ?work= 时进入「全部作品评论」视图
       } catch {
         if (!cancelled) setWorks([]);
       }
@@ -240,18 +251,34 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     }
   }, [workId, filters, page]);
 
+  const loadAllList = useCallback(async () => {
+    if (workId) return;
+    setAllListLoading(true);
+    try {
+      const data = await listAllComments({ ...filters, page, page_size: 20 });
+      setAllListData(data);
+      setAllListError(null);
+    } catch (err) {
+      setAllListError(err);
+    } finally {
+      setAllListLoading(false);
+    }
+  }, [workId, filters, page]);
+
   const reloadAll = useCallback(() => {
     setReloadTick((tick) => tick + 1);
     void loadStatus();
   }, [loadStatus]);
 
-  // 切换作品：重置状态与筛选
+  // 切换作品（含切到「全部作品」）：重置状态与筛选
   useEffect(() => {
-    if (!urlReady || !workId) return;
+    if (!urlReady) return;
     setListData(null);
+    setAllListData(null);
     setInsights(null);
     setInsightsError(null);
     setListError(null);
+    setAllListError(null);
     setStatus(null);
     setFilters({ ...DEFAULT_FILTERS });
     setQInput("");
@@ -263,17 +290,20 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     setQaResult(null);
     setQaError(null);
     setNotice(null);
+    setAutoCollectBusy(false);
+    if (!workId) setTab("list");
     prevSyncRef.current = null;
     prevRepliesRef.current = null;
     prevClusterRef.current = null;
-    void loadStatus();
+    if (workId) void loadStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workId, urlReady]);
 
   useEffect(() => {
-    if (!urlReady || !workId) return;
-    void loadList();
-  }, [loadList, reloadTick, urlReady, workId]);
+    if (!urlReady) return;
+    if (workId) void loadList();
+    else void loadAllList();
+  }, [loadList, loadAllList, reloadTick, urlReady, workId]);
 
   useEffect(() => {
     if (!urlReady || !workId) return;
@@ -401,6 +431,32 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
       setClusterBusy(false);
     }
   }, [workId, clusterBusy, loadStatus]);
+
+  const handleAutoCollect = useCallback(async () => {
+    if (autoCollectBusy) return;
+    setAutoCollectBusy(true);
+    setNotice(null);
+    try {
+      const res = await triggerAutoCollectComments();
+      if (res.enqueued.length) {
+        setNotice({
+          text: `已提交自动评论采集：${res.enqueued.length} 个高价值作品入队（今日配额 ${res.used}/${res.quota}，剩余 ${res.remaining}），采集完成后列表自动刷新。`,
+          tone: "ok",
+        });
+        window.setTimeout(() => setReloadTick((tick) => tick + 1), 12_000);
+        window.setTimeout(() => setReloadTick((tick) => tick + 1), 30_000);
+      } else {
+        setNotice({
+          text: `没有可自动采集的作品：今日配额已用完（${res.used}/${res.quota}）或待采集合集为空。`,
+          tone: "error",
+        });
+      }
+    } catch (err) {
+      setNotice({ text: `触发自动采集失败：${errorMessage(err)}`, tone: "error" });
+    } finally {
+      setAutoCollectBusy(false);
+    }
+  }, [autoCollectBusy]);
 
   const handleQuote = useCallback(
     async (commentId: string, mark: "golden_line" | "hook", current: "golden_line" | "hook" | null) => {
@@ -540,7 +596,10 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     setClusterFilterLabel(null);
   }, []);
 
-  const totalPages = listData?.pages ?? 0;
+  const activeListData: CommentListResult | GlobalCommentListResult | null = isAllMode ? allListData : listData;
+  const activeListError = isAllMode ? allListError : listError;
+  const activeListLoading = isAllMode ? allListLoading : listLoading;
+  const totalPages = activeListData?.pages ?? 0;
   const statusLabel = status ? SYNC_STATUS_LABEL[status.status] ?? status.status : "—";
   const clusterLabel = status ? CLUSTER_STATUS_LABEL[status.cluster_status] ?? status.cluster_status : "—";
 
@@ -568,7 +627,8 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
               <label className="flex min-w-72 flex-col gap-1 text-[11px] text-ink-3">
                 选择作品
                 <select value={workId} onChange={(event) => setWorkId(event.target.value)} className={clsx(SELECT_CLS, "w-full max-w-xl")}>
-                  {works.length === 0 ? <option value="">暂无作品（请先在作品库采集或导入）</option> : null}
+                  <option value="">全部作品（所有已采评论）</option>
+                  {works.length === 0 ? <option value="" disabled>暂无作品（请先在作品库采集或导入）</option> : null}
                   {works.map((work) => (
                     <option key={work.id} value={work.id}>
                       {(work.title || work.description || work.platform_work_id).slice(0, 40)} · {(work.author.nickname ?? "未知作者")}
@@ -612,31 +672,60 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
             <span className="text-xs font-semibold text-ink">我的作品评论回流（复用评论洞察：采集 / 聚类 / 需求 / 神评 / 问答）</span>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={!workId || syncBusy || syncActive} onClick={() => void handleSync()}>
-              {syncActive ? "采集中…" : status?.status === "done" ? "补采评论" : "采集评论"}
-            </button>
-            {status && (status.replies_gap || status.replies_sync_status !== "none") ? (
+            {isAllMode ? (
               <button
                 type="button"
-                className="btn-ghost px-3 py-1.5 text-xs"
-                disabled={!workId || repliesBusy || repliesActive}
-                onClick={() => void handleRepliesSync()}
-                title="仅补采二级回复（1.1.6 专项）：不重拉主评论；回复端点仍不可用时保持缺口标注，不伪造数据"
+                className="btn-primary px-3 py-1.5 text-xs"
+                disabled={autoCollectBusy}
+                onClick={() => void handleAutoCollect()}
+                title="按爆款指数 → 互动量 → 发布时间自动挑选尚未采评论的高价值作品，受每日配额约束；后台也会每 6 小时自动补采"
               >
-                {repliesActive ? "补采回复中…" : "补采二级回复"}
+                {autoCollectBusy ? "提交中…" : "自动采集高价值作品评论"}
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="btn-ghost px-3 py-1.5 text-xs"
-              disabled={!workId || clusterBusy || clusterActive}
-              onClick={() => void handleCluster()}
-              title="本地向量聚类 + 8 类意图标注 + 需求清单（LLM 可用时按簇语义标注，否则规则标注）"
-            >
-              {clusterActive ? "聚类中…" : "聚类与标注"}
-            </button>
+            ) : (
+              <>
+                <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={!workId || syncBusy || syncActive} onClick={() => void handleSync()}>
+                  {syncActive ? "采集中…" : status?.status === "done" ? "补采评论" : "采集评论"}
+                </button>
+                {status && (status.replies_gap || status.replies_sync_status !== "none") ? (
+                  <button
+                    type="button"
+                    className="btn-ghost px-3 py-1.5 text-xs"
+                    disabled={!workId || repliesBusy || repliesActive}
+                    onClick={() => void handleRepliesSync()}
+                    title="仅补采二级回复（1.1.6 专项）：不重拉主评论；回复端点仍不可用时保持缺口标注，不伪造数据"
+                  >
+                    {repliesActive ? "补采回复中…" : "补采二级回复"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn-ghost px-3 py-1.5 text-xs"
+                  disabled={!workId || clusterBusy || clusterActive}
+                  onClick={() => void handleCluster()}
+                  title="本地向量聚类 + 8 类意图标注 + 需求清单（LLM 可用时按簇语义标注，否则规则标注）"
+                >
+                  {clusterActive ? "聚类中…" : "聚类与标注"}
+                </button>
+              </>
+            )}
           </div>
         </div>
+
+        {isAllMode && allListData ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+            <span className="chip bg-sky-50 text-sky-700">全部作品</span>
+            <span>
+              已采 {formatCount(allListData.summary.total_comments)} 条（主评论 {formatCount(allListData.summary.main_comments)} · 二级回复 {formatCount(allListData.summary.reply_comments)}）· 覆盖 {allListData.summary.works_with_comments} / {allListData.summary.total_works} 条作品
+            </span>
+            {allListData.summary.reply_comments === 0 ? (
+              <span className="chip bg-amber-50 text-amber-800" title="二级回复端点受上游风控不可用，当前按主评论 + 缺口标注降级；选择具体作品可查看/重试补采">
+                二级回复缺口（上游风控降级）
+              </span>
+            ) : null}
+            <span className="text-[11px] text-ink-3">提示：选择具体作品可查看聚类、需求清单、神评与带引用问答；本页支持一次查看与导出全部作品评论</span>
+          </div>
+        ) : null}
 
         {status ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
@@ -666,13 +755,8 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
         {notice ? <NoticeBar notice={notice} onClose={() => setNotice(null)} /> : null}
       </div>
 
-      {!workId ? (
-        <div className="panel flex flex-col items-center gap-1 px-4 py-10 text-center text-xs text-ink-2">
-          <span className="text-[13px] font-medium text-ink">请选择一条作品开始评论洞察</span>
-          <span className="text-ink-3">还没有作品？先到作品库采集或导入，或到任务中心查看采集任务。</span>
-        </div>
-      ) : (
-        <>
+      <>
+          {!isAllMode ? (
           <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1 self-start">
             {(
               [
@@ -694,8 +778,9 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
               </button>
             ))}
           </div>
+          ) : null}
 
-          {tab === "list" ? (
+          {tab === "list" || isAllMode ? (
             <>
               <div className="panel space-y-3 p-4">
                 <div className="flex flex-wrap items-end gap-2">
@@ -791,13 +876,13 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
                   <span className="text-[11px] text-ink-3">导出（沿用当前筛选）：</span>
-                  <a className="btn-ghost px-2.5 py-1 text-xs" href={buildCommentExportUrl(workId, { ...filters, format: "csv" })} download>
+                  <a className="btn-ghost px-2.5 py-1 text-xs" href={isAllMode ? buildAllCommentsExportUrl({ ...filters, format: "csv" }) : buildCommentExportUrl(workId, { ...filters, format: "csv" })} download>
                     导出 CSV
                   </a>
-                  <a className="btn-ghost px-2.5 py-1 text-xs" href={buildCommentExportUrl(workId, { ...filters, format: "xlsx" })} download>
+                  <a className="btn-ghost px-2.5 py-1 text-xs" href={isAllMode ? buildAllCommentsExportUrl({ ...filters, format: "xlsx" }) : buildCommentExportUrl(workId, { ...filters, format: "xlsx" })} download>
                     导出 Excel
                   </a>
-                  <a className="btn-ghost px-2.5 py-1 text-xs" href={buildCommentExportUrl(workId, { ...filters, format: "csv", mask: true })} download>
+                  <a className="btn-ghost px-2.5 py-1 text-xs" href={isAllMode ? buildAllCommentsExportUrl({ ...filters, format: "csv", mask: true }) : buildCommentExportUrl(workId, { ...filters, format: "csv", mask: true })} download>
                     脱敏 CSV（无昵称与平台评论 ID）
                   </a>
                   {filters.cluster_id ? (
@@ -816,50 +901,78 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                       </button>
                     </span>
                   ) : null}
-                  {listData ? <span className="ml-auto text-[11px] text-ink-3">筛选命中 {formatCount(listData.matched_total)} 条（主评论 {formatCount(listData.total)} 条）</span> : null}
+                  {activeListData ? (
+                    <span className="ml-auto text-[11px] text-ink-3">
+                      {isAllMode
+                        ? `筛选命中 ${formatCount(activeListData.matched_total)} 条（全部作品${filters.only_replies ? " · 仅二级回复" : ""}）`
+                        : `筛选命中 ${formatCount(activeListData.matched_total)} 条（主评论 ${formatCount(activeListData.total)} 条）`}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
-              {listError && !listData ? (
+              {activeListError && !activeListData ? (
                 <ErrorBlock
                   title="加载评论列表失败"
-                  message={errorMessage(listError)}
+                  message={errorMessage(activeListError)}
                   action={
-                    <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => void loadList()}>
+                    <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => (isAllMode ? void loadAllList() : void loadList())}>
                       重试
                     </button>
                   }
                 />
-              ) : listLoading && !listData ? (
+              ) : activeListLoading && !activeListData ? (
                 <div className="space-y-2">
                   {Array.from({ length: 4 }).map((_, index) => (
                     <div key={index} className="skeleton h-20 w-full" />
                   ))}
                 </div>
-              ) : listData && listData.items.length === 0 ? (
+              ) : activeListData && activeListData.items.length === 0 ? (
                 <div className="panel flex flex-col items-center gap-1 px-4 py-10 text-center text-xs text-ink-2">
                   <span className="text-[13px] font-medium text-ink">
-                    {status?.status === "none" ? "该作品尚未采集评论" : "没有符合条件的评论"}
+                    {isAllMode
+                      ? allListData && allListData.summary.total_comments === 0
+                        ? "还没有已采评论数据"
+                        : "没有符合条件的评论"
+                      : status?.status === "none"
+                        ? "该作品尚未采集评论"
+                        : "没有符合条件的评论"}
                   </span>
                   <span className="text-ink-3">
-                    {status?.status === "none" ? "点击上方「采集评论」发起采集（或由指标达标自动入队）。" : "可调整筛选条件或重置后重试。"}
+                    {isAllMode
+                      ? allListData && allListData.summary.total_comments === 0
+                        ? "点击上方「自动采集高价值作品评论」批量采集，或选择具体作品点击「采集评论」；后台也会每 6 小时自动补采。"
+                        : "可调整筛选条件或重置后重试。"
+                      : status?.status === "none"
+                        ? "点击上方「采集评论」发起采集（或由指标达标自动入队）。"
+                        : "可调整筛选条件或重置后重试。"}
                   </span>
                 </div>
-              ) : listData ? (
+              ) : activeListData ? (
                 <div className="space-y-2.5">
-                  {listData.items.map((comment) => {
+                  {activeListData.items.map((comment) => {
                     const replies = comment.replies ?? [];
                     const isOpen = Boolean(expanded[comment.id]);
-                    const showReplies = replies.length > 0 && (isOpen || listData.view === "replies");
+                    const replyView: "tree" | "replies" = activeListData.view === "replies" ? "replies" : "tree";
+                    const showReplies = replies.length > 0 && (isOpen || replyView === "replies");
                     return (
                       <div key={comment.id} className="panel p-3.5">
-                        {listData.view === "replies" && comment.parent_preview ? (
+                        {isAllMode && "work_id" in comment ? (
+                          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-3">
+                            <Link href={`/works/${comment.work_id}`} className="font-medium text-brand-strong hover:underline">
+                              《{(comment.work_title || comment.work_platform_work_id || "未命名作品").slice(0, 42)}》
+                            </Link>
+                            <span>· {comment.work_author || "未知作者"}</span>
+                            {comment.parent_id ? <span className="chip bg-slate-100 text-slate-600">二级回复</span> : null}
+                          </div>
+                        ) : null}
+                        {replyView === "replies" && comment.parent_preview ? (
                           <div className="mb-2 rounded-lg bg-surface-2/60 px-2.5 py-1.5 text-[11px] text-ink-3">
                             父评论：{comment.parent_preview.content.slice(0, 80)}（赞 {comment.parent_preview.digg_count}）
                           </div>
                         ) : null}
                         <CommentBody comment={comment} />
-                        {replyToggleLine(replies, listData.view, () => setExpanded((prev) => ({ ...prev, [comment.id]: !isOpen })), isOpen)}
+                        {replyToggleLine(replies, replyView, () => setExpanded((prev) => ({ ...prev, [comment.id]: !isOpen })), isOpen)}
                         {showReplies ? (
                           <div className="mt-2.5 space-y-2 border-l-2 border-line pl-3">
                             {replies.map((reply) => (
@@ -877,18 +990,18 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                       <button
                         type="button"
                         className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-40"
-                        disabled={page <= 1 || listLoading}
+                        disabled={page <= 1 || activeListLoading}
                         onClick={() => setPage((current) => Math.max(1, current - 1))}
                       >
                         上一页
                       </button>
                       <span>
-                        第 {listData.page} / {totalPages} 页
+                        第 {activeListData.page} / {totalPages} 页
                       </span>
                       <button
                         type="button"
                         className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-40"
-                        disabled={page >= totalPages || listLoading}
+                        disabled={page >= totalPages || activeListLoading}
                         onClick={() => setPage((current) => current + 1)}
                       >
                         下一页
@@ -1220,7 +1333,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
             </div>
           )}
         </>
-      )}
     </div>
   );
 }
