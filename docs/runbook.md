@@ -124,12 +124,11 @@ cd e2e && npm install && node smoke.mjs
 - 产物：`docs/research/assets/T9-smoke/01…13-*.png` 与 `report.json`（每步结果/耗时/页面错误）；失败时自动截屏 `FAILED-n.png`。
 - 7 天自用记录：`docs/progress/self-use-log.md`（逐日旅程与 PRD §11 周度指标口径）；指标可用 `.venv/Scripts/python scripts/self_use_metrics.py` 只读复算（默认连 `127.0.0.1:5433/tracklens`，可用 `DATABASE_URL` 覆盖）；完成后勾选 `9.1.5`。
 - 账号链接解析：主页链接/ID 同步建档；短链或分享口令返回 `202 {"status":"resolving","resolve_id","job_id"}` 由 worker 异步解析，轮询 `GET /api/accounts/resolves/{resolve_id}`。
-- 二级回复补采：`POST /api/works/{work_id}/comments/replies/sync`（仅补采回复，不重拉主评论）；端点仍不可用时保持 `replies_gap=true` 并记录 `replies_sync_error`。
 - 后端测试：`.venv/Scripts/python -m pytest -q`（需本机 PostgreSQL 测试库 `tracklens_test`，默认 `127.0.0.1:5433`，由 conftest 自动重建并迁移）。
 
 ## 9. 扩展指引（维护者）
 
 - **采集器能力**：`app/collectors/`（`endpoints.json` 配置能力路由；`DouyinAPIBackend` / `TikTokDownloaderBackend` / `MockBackend`）；新增能力先加 `CAP_*` 常量与 DTO，再在业务层引用。
 - **本地 embedding 替换**：`app/comments/embeddings.py::Embedder` 协议，默认 `HashingEmbedder`（1024 维 char n-gram 哈希，零依赖）；替换为 bge 等模型时需保证输出维度 1024 或同步迁移 `comments.embedding vector(1024)` 列与重建嵌入缓存（清空 `comments.embedding/embedded_at` 后重跑聚类）。
-- **默认降级行为**：无 LLM Key → 拆解任务 failed（原因 `llm_not_configured`）、簇标注降级规则、问答 503；无 faster-whisper → 转写 failed 并记录安装提示；评论二级回复不可用 → 主评论 + `replies_gap=true` 标注。
+- **默认降级行为**：无 LLM Key → 拆解任务 failed（原因 `llm_not_configured`）、簇标注降级规则、问答 503；无 faster-whisper → 转写 failed 并记录安装提示。
 - **数据模型**：`app/migrations/001…016`（25 基线表 + 关键词订阅、T5 分析列、T6 评论洞察、T5/T7/T8 扩展列）；新增迁移只追加不改旧文件。

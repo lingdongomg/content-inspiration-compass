@@ -6,7 +6,7 @@
 ## 1. 它是什么
 
 - 项目：`Evil0ctal/Douyin_TikTok_Download_API`（v5.2.1，Apache-2.0），提供自托管 REST API（OpenAPI）、MCP 与控制台，内置抖音/TikTok 的 TLS 指纹模拟与签名（a_bogus / X-Bogus 等）。
-- 本产品只使用其抖音公开数据接口：账号资料、主页作品、作品详情、评论（主评论）、热榜；二级回复端点目前有平台风控问题（见 §6）。
+- 本产品只使用其抖音公开数据接口：账号资料、主页作品、作品详情、评论（仅主评论，二级回复采集已下线）、热榜。
 - 产品侧通过 `COLLECTOR_BASE_URL` 与 `COLLECTOR_API_KEY` 访问它；采集器默认只监听 `http://127.0.0.1:8000`。
 
 ## 2. 部署（Docker Compose）
@@ -84,6 +84,6 @@ COLLECTOR_BASE_URL=http://127.0.0.1:8000 python probe_collector.py \
 
 ## 6. 已知限制（2026-12-27 T1-F1 实测）
 
-- `GET /api/v1/douyin/video/comments/replies`（二级回复）：两次不同账号/作品均返回 `502 UPSTREAM_RISK_CONTROL`（`classification_rule: body.empty`）并冷却身份 60s；当前**不可用**（不代表主评论不可用，主评论 48–49 条/作品可采）。后续任务 `1.1.6` 将验证替代方案；在此之前产品不得声称已采集二级回复。
+- `GET /api/v1/douyin/video/comments/replies`（二级回复）：两次不同账号/作品均返回 `502 UPSTREAM_RISK_CONTROL`（`classification_rule: body.empty`）并冷却身份 60s；当前**不可用**；产品已下线二级回复采集能力，仅采集主评论（主评论 48–49 条/作品可采）。
 - 访客身份自动铸造依赖 `browser-rpc` 容器（CloakBrowser 需访问外网下载 Chromium），国内网络可能不可用；手动导入 Cookie 是默认可行路径。
 - 无登录态身份时，任何请求都会先 202 再以 `IDENTITY_POOL_EXHAUSTED` 失败；先确认 `GET /api/v1/admin/identities/pool` 的 `usable > 0`。

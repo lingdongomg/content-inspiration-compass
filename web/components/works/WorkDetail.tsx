@@ -346,7 +346,7 @@ export function WorkDetailView({ workId }: { workId: string }) {
       setNotice({
         text: res.already_running
           ? "该作品的评论采集任务已在进行中，可在评论洞察页查看进度。"
-          : "已提交评论采集任务（主评论 Top N + 二级回复，回复端点不可用时自动降级并标注缺口）；完成后可在评论洞察页查看洞察。",
+          : "已提交评论采集任务（主评论 Top N）；完成后自动聚类并可在评论洞察页查看洞察。",
         href: `/comments?work=${detail.id}`,
       });
     } catch (err) {

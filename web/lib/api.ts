@@ -2173,7 +2173,6 @@ export interface CommentRecord {
   reply_count: number;
   ip_location: string | null;
   publish_time: string | null;
-  is_author_reply: boolean;
   intent_label: CommentIntent | null;
   intent_label_method: "rule" | "llm" | "manual";
   is_demand: boolean;
@@ -2183,13 +2182,11 @@ export interface CommentRecord {
   source: string;
   fetched_at: string | null;
   intent_label_label?: string | null;
-  replies?: CommentRecord[];
-  parent_preview?: { content: string; digg_count: number } | null;
 }
 
 export interface CommentListResult {
   work_id: string;
-  view: "tree" | "replies";
+  view: "list";
   items: CommentRecord[];
   total: number;
   matched_total: number;
@@ -2204,12 +2201,7 @@ export interface CommentSyncStatus {
   error: string | null;
   collected_total: number;
   collected_main: number;
-  collected_replies: number;
   collected_at: string | null;
-  replies_gap: boolean;
-  replies_sync_status: "none" | "pending" | "running" | "done" | "failed";
-  replies_sync_error: string | null;
-  replies_synced_at: string | null;
   cluster_status: "none" | "pending" | "running" | "done" | "failed";
   cluster_error: string | null;
   cluster_at: string | null;
@@ -2219,7 +2211,6 @@ export interface CommentListQuery {
   sort?: "digg_desc" | "time_desc" | "time_asc";
   q?: string;
   min_digg?: number | "";
-  only_replies?: boolean;
   intent_label?: CommentIntent | "";
   cluster_id?: string;
   top_only?: boolean;
@@ -2232,7 +2223,6 @@ function commentQueryParams(query: CommentListQuery): URLSearchParams {
   if (query.sort) params.set("sort", query.sort);
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.min_digg !== undefined && query.min_digg !== "") params.set("min_digg", String(query.min_digg));
-  if (query.only_replies) params.set("only_replies", "true");
   if (query.intent_label) params.set("intent_label", query.intent_label);
   if (query.cluster_id) params.set("cluster_id", query.cluster_id);
   if (query.top_only) params.set("top_only", "true");
@@ -2247,10 +2237,6 @@ export function getCommentStatus(workId: string): Promise<CommentSyncStatus> {
 
 export function triggerCommentSync(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
   return apiFetch(`/api/works/${encodeURIComponent(workId)}/comments/sync`, { method: "POST" }, { timeoutMs: 10_000 });
-}
-
-export function triggerCommentRepliesSync(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
-  return apiFetch(`/api/works/${encodeURIComponent(workId)}/comments/replies/sync`, { method: "POST" }, { timeoutMs: 10_000 });
 }
 
 export function triggerCommentCluster(workId: string): Promise<{ work_id: string; job_id: string | null; already_running: boolean; status: string }> {
@@ -2279,7 +2265,6 @@ export interface GlobalCommentRecord extends CommentRecord {
 export interface GlobalCommentSummary {
   total_comments: number;
   main_comments: number;
-  reply_comments: number;
   works_with_comments: number;
   total_works: number;
   intent_distribution: { intent: CommentIntent; label: string; count: number; ratio: number }[];

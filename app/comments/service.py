@@ -1,5 +1,5 @@
-"""评论区挖掘基础服务（T6-F1/F2/F5）：评论采集（主评论 + 二级回复降级缺口标注）、状态与配额、
-自动入队触发、评论列表/层级筛选、导出（CSV/XLSX + 脱敏）、神评标记与金句标记、规则意图分类。
+"""评论区挖掘基础服务（T6-F1/F2/F5）：主评论采集、状态与配额、
+自动入队触发、评论列表/筛选、导出（CSV/XLSX + 脱敏）、神评标记与金句标记、规则意图分类。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.collectors import CollectorError, CapabilityNotConfiguredError, get_registry
-from app.collectors.base import CAP_COMMENTS, CAP_COMMENT_REPLIES
+from app.collectors.base import CAP_COMMENTS
 from app.collectors.models import CommentItem
 from app.config import Settings, get_settings
 from app.jobs import queue
@@ -114,8 +114,7 @@ def _work_for_comment(conn: Any, work_id: str) -> dict[str, Any] | None:
     row = conn.execute(
         """
         SELECT w.id::text, w.platform_work_id, w.title, w.digg, w.viral_index, w.is_viral, w.is_rising,
-               w.comment_sync_status, w.comment_sync_error, w.comments_collected_at, w.comment_replies_gap,
-               w.comment_replies_sync_status, w.comment_replies_sync_error, w.comment_replies_synced_at,
+               w.comment_sync_status, w.comment_sync_error, w.comments_collected_at,
                w.comment_cluster_status, w.comment_cluster_error, w.comment_cluster_at,
                a.platform_uid AS author_uid, w.platform
         FROM works w JOIN accounts a ON a.id = w.account_id
@@ -127,22 +126,16 @@ def _work_for_comment(conn: Any, work_id: str) -> dict[str, Any] | None:
         return None
     keys = (
         "id", "platform_work_id", "title", "digg", "viral_index", "is_viral", "is_rising",
-        "comment_sync_status", "comment_sync_error", "comments_collected_at", "comment_replies_gap",
-        "comment_replies_sync_status", "comment_replies_sync_error", "comment_replies_synced_at",
+        "comment_sync_status", "comment_sync_error", "comments_collected_at",
         "comment_cluster_status", "comment_cluster_error", "comment_cluster_at", "author_uid", "platform",
     )
     data = dict(zip(keys, row))
     counts = conn.execute(
-        """
-        SELECT count(*)::int, count(*) FILTER (WHERE parent_id IS NULL)::int,
-               count(*) FILTER (WHERE parent_id IS NOT NULL)::int
-        FROM comments WHERE work_id = %s
-        """,
+        "SELECT count(*)::int, count(*) FILTER (WHERE parent_id IS NULL)::int FROM comments WHERE work_id = %s",
         (work_id,),
     ).fetchone()
     data["collected_total"] = int(counts[0] or 0)
     data["collected_main"] = int(counts[1] or 0)
-    data["collected_replies"] = int(counts[2] or 0)
     return data
 
 
@@ -156,12 +149,7 @@ def get_comment_status(conn: Any, work_id: str) -> dict[str, Any] | None:
         "error": work["comment_sync_error"],
         "collected_total": work["collected_total"],
         "collected_main": work["collected_main"],
-        "collected_replies": work["collected_replies"],
         "collected_at": work["comments_collected_at"],
-        "replies_gap": bool(work["comment_replies_gap"]),
-        "replies_sync_status": work["comment_replies_sync_status"],
-        "replies_sync_error": work["comment_replies_sync_error"],
-        "replies_synced_at": work["comment_replies_synced_at"],
         "cluster_status": work["comment_cluster_status"],
         "cluster_error": work["comment_cluster_error"],
         "cluster_at": work["comment_cluster_at"],
@@ -193,39 +181,6 @@ def enqueue_comment_sync(conn: Any, work_id: str, *, now: datetime | None = None
         "job_id": None,
         "already_running": True,
         "status": work["comment_sync_status"],
-    }
-
-
-def enqueue_comment_replies_sync(conn: Any, work_id: str, *, now: datetime | None = None) -> dict[str, Any] | None:
-    """1.1.6 二级回复补采：只重采主评论下的二级回复（dedupe=comment_replies_sync:<work>），不重拉主评论。"""
-    work = _work_for_comment(conn, work_id)
-    if work is None:
-        return None
-    current = ensure_utc(now)
-    job_id = queue.enqueue(
-        conn,
-        job_type=queue.JOB_COMMENT_REPLIES_SYNC,
-        target_type="work",
-        target_id=work_id,
-        dedupe_key=f"comment_replies_sync:{work_id}",
-        priority=queue.JOB_PRIORITIES[queue.JOB_COMMENT_REPLIES_SYNC],
-        now=current,
-    )
-    if job_id is not None:
-        conn.execute(
-            """
-            UPDATE works
-            SET comment_replies_sync_status = 'pending', comment_replies_sync_error = NULL
-            WHERE id = %s
-            """,
-            (work_id,),
-        )
-        return {"work_id": work_id, "job_id": job_id, "already_running": False, "status": "pending"}
-    return {
-        "work_id": work_id,
-        "job_id": None,
-        "already_running": True,
-        "status": work["comment_replies_sync_status"],
     }
 
 
@@ -452,41 +407,6 @@ def _mark_sync_failed(conn: Any, work_id: str, reason: str) -> None:
         logger.exception("comment_sync.mark_failed_error", extra={"event": "comment_sync_mark_failed_error", "work_id": work_id})
 
 
-# 二级回复端点风控熔断（评论采集批处理保护）：命中风控后一段时间内 comment_sync 不再尝试回复端点，
-# 直接按「主评论 + 缺口标注」降级，避免每次回复尝试冷却采集身份导致后续整批主评论采集失败。
-REPLIES_BACKOFF_KEY = "comment.replies_backoff_until"
-REPLIES_BACKOFF_MINUTES = 360
-
-
-def _replies_backoff_until(conn: Any) -> datetime | None:
-    try:
-        row = conn.execute(
-            "SELECT value #>> '{}' FROM app_settings WHERE key = %s", (REPLIES_BACKOFF_KEY,)
-        ).fetchone()
-    except Exception:  # noqa: BLE001 - 配置表不可用时不阻断采集
-        return None
-    if row is None or not row[0]:
-        return None
-    try:
-        return ensure_utc(datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")))
-    except (TypeError, ValueError):
-        return None
-
-
-def _set_replies_backoff(conn: Any, until: datetime) -> None:
-    conn.execute(
-        """
-        INSERT INTO app_settings (key, value, updated_at) VALUES (%s, to_jsonb(%s::text), now())
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-        """,
-        (REPLIES_BACKOFF_KEY, ensure_utc(until).isoformat()),
-    )
-
-
-def _clear_replies_backoff(conn: Any) -> None:
-    conn.execute("DELETE FROM app_settings WHERE key = %s", (REPLIES_BACKOFF_KEY,))
-
-
 def run_comment_sync(
     conn: Any,
     job: JobRow,
@@ -495,7 +415,7 @@ def run_comment_sync(
     settings: Settings | None = None,
     now: datetime | None = None,
 ) -> HandlerResult:
-    """comment_sync 任务：主评论 Top N（分页）+ 二级回复 Top M（失败则降级并标注缺口）。"""
+    """comment_sync 任务：仅采集主评论 Top N（分页），不采集二级回复。"""
     current = ensure_utc(now)
     settings = settings or get_settings()
     try:
@@ -534,82 +454,41 @@ def run_comment_sync(
             if not cursor or not getattr(page, "has_more", False) or not batch:
                 break
 
-        reply_items: list[tuple[CommentItem, str]] = []
-        reply_gap = False
-        reply_limit = max(0, int(settings.comment_reply_limit))
-        if settings.comment_replies_enabled and reply_limit > 0:
-            targets = [item for item in main_items if int(item.reply_count or 0) > 0]
-            backoff_until = _replies_backoff_until(conn)
-            if backoff_until is not None and backoff_until > current:
-                # 回复端点处于风控熔断期：本批直接降级，不消耗主评论采集身份
-                if targets:
-                    reply_gap = True
-                logger.info(
-                    "comment_sync.replies_backoff_skip",
-                    extra={"event": "comment_sync_replies_backoff_skip", "work_id": work_id, "until": backoff_until.isoformat()},
-                )
-                targets = []
-            for main in targets:
-                try:
-                    reply_page = adapter.fetch_comment_replies(
-                        platform_work_id, str(main.comment_id), count=min(20, reply_limit)
-                    )
-                except (CapabilityNotConfiguredError, CollectorError) as exc:
-                    # T1-F1 已知限制：二级回复端点可能 502 风控；降级为主评论 + 缺口标注，不让整任务失败
-                    reply_gap = True
-                    _set_replies_backoff(conn, current + timedelta(minutes=REPLIES_BACKOFF_MINUTES))
-                    logger.warning(
-                        "comment_sync.replies_unavailable",
-                        extra={
-                            "event": "comment_sync_replies_unavailable",
-                            "work_id": work_id,
-                            "comment_id": str(main.comment_id),
-                            "error": type(exc).__name__,
-                            "code": getattr(exc, "code", None),
-                        },
-                    )
-                    break
-                _clear_replies_backoff(conn)
-                collected = 0
-                for reply in list(getattr(reply_page, "items", None) or []):
-                    if str(reply.comment_id) == str(main.comment_id):
-                        continue
-                    reply_items.append((reply, str(main.comment_id)))
-                    collected += 1
-                    if collected >= reply_limit:
-                        break
-            if not reply_gap and any(int(item.reply_count or 0) > 0 for item in main_items) and not reply_items:
-                reply_gap = True
-
         upserted_ids: list[str] = []
         with conn.transaction():
             for item in main_items:
                 is_author = bool(author_uid and item.author_sec_uid and str(item.author_sec_uid) == str(author_uid))
                 upserted_ids.append(_upsert_comment(conn, work_id, item, parent_fallback=None, is_author_reply=is_author, now=current))
-            for reply, parent_cid in reply_items:
-                is_author = bool(author_uid and reply.author_sec_uid and str(reply.author_sec_uid) == str(author_uid))
-                upserted_ids.append(
-                    _upsert_comment(conn, work_id, reply, parent_fallback=parent_cid, is_author_reply=is_author, now=current)
-                )
             conn.execute(
                 """
                 UPDATE works
-                SET comment_sync_status = 'done', comment_sync_error = NULL, comments_collected_at = %s,
-                    comment_replies_gap = %s,
-                    comment_replies_sync_status = CASE WHEN %s THEN 'failed' ELSE 'done' END,
-                    comment_replies_sync_error = NULL, comment_replies_synced_at = %s
+                SET comment_sync_status = 'done', comment_sync_error = NULL, comments_collected_at = %s
                 WHERE id = %s
                 """,
-                (current, bool(reply_gap), bool(reply_gap), current, work_id),
+                (current, work_id),
             )
         recompute_top_comments(conn, work_id, ratio=settings.comment_top_ratio)
+        # 采集完成后自动入队聚类与意图标注，评论洞察（意图分布/需求/神评）无需再手动点击
+        cluster_job_id = queue.enqueue(
+            conn,
+            job_type=queue.JOB_COMMENT_CLUSTER,
+            target_type="work",
+            target_id=work_id,
+            dedupe_key=f"comment_cluster:{work_id}",
+            priority=queue.JOB_PRIORITIES[queue.JOB_COMMENT_CLUSTER],
+            now=current,
+        )
+        if cluster_job_id is not None:
+            conn.execute(
+                "UPDATE works SET comment_cluster_status = 'pending', comment_cluster_error = NULL WHERE id = %s",
+                (work_id,),
+            )
         info = {
             "work_id": work_id,
             "main_collected": len(main_items),
-            "replies_collected": len(reply_items),
-            "reply_gap": bool(reply_gap),
             "pages": pages,
             "upserted": len(upserted_ids),
+            "cluster_enqueued": cluster_job_id is not None,
         }
         logger.info("comment_sync.done", extra={"event": "comment_sync_done", **info})
         return HandlerResult(
@@ -627,182 +506,6 @@ def run_comment_sync(
     except Exception as exc:  # noqa: BLE001
         reason = f"comment_sync_failed: {type(exc).__name__}: {exc}"
         _mark_sync_failed(conn, work_id, reason)
-        raise PermanentJobError(reason[:1000]) from None
-
-
-def mark_comment_replies_sync_failed(conn: Any, work_id: str, error: str) -> None:
-    """Worker 终端失败回调：任务进入 failed/dead 或账号熔断时，把作品的回复补采状态同步为 failed。"""
-    try:
-        normalized = str(uuid.UUID(str(work_id)))
-    except (ValueError, AttributeError, TypeError):
-        return
-    conn.execute(
-        """
-        UPDATE works
-        SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s,
-            comment_replies_gap = true
-        WHERE id = %s AND comment_replies_sync_status <> 'done'
-        """,
-        (str(error)[:1000], normalized),
-    )
-
-
-def run_comment_replies_sync(
-    conn: Any,
-    job: JobRow,
-    *,
-    adapter: Any | None = None,
-    settings: Settings | None = None,
-    now: datetime | None = None,
-) -> HandlerResult:
-    """1.1.6 二级回复补采任务：仅针对已有主评论且有回复缺口的主评论重新抓取二级回复并入库。
-
-    与 comment_sync 解耦：主评论采集成功但回复端点被风控降级后，可在端点恢复时单独补采，
-    不重复拉取主评论；仍失败则保持 comment_replies_gap=true 并记录失败原因，不伪造数据。
-    """
-    current = ensure_utc(now)
-    settings = settings or get_settings()
-    try:
-        work_id = str(uuid.UUID(str(job.target_id)))
-    except (ValueError, AttributeError, TypeError):
-        raise PermanentJobError(f"comment_replies_sync job has invalid target_id: {job.target_id!r}") from None
-    work = _work_for_comment(conn, work_id)
-    if work is None:
-        raise PermanentJobError(f"work not found: {work_id}")
-    platform_work_id = str(work["platform_work_id"])
-    author_uid = work.get("author_uid")
-    conn.execute(
-        "UPDATE works SET comment_replies_sync_status = 'running', comment_replies_sync_error = NULL WHERE id = %s",
-        (work_id,),
-    )
-    try:
-        reply_limit = max(0, int(settings.comment_reply_limit))
-        if not settings.comment_replies_enabled or reply_limit <= 0:
-            raise PermanentJobError("comment_replies_disabled: 评论回复采集已关闭（COMMENT_REPLIES_ENABLED / COMMENT_REPLY_LIMIT）")
-
-        rows = conn.execute(
-            """
-            SELECT c.platform_comment_id, c.reply_count,
-                   (SELECT count(*)::int FROM comments r
-                    WHERE r.work_id = c.work_id AND r.parent_id = c.platform_comment_id) AS collected_replies
-            FROM comments c
-            WHERE c.work_id = %s AND c.parent_id IS NULL AND c.reply_count > 0
-            ORDER BY c.digg_count DESC, c.platform_comment_id ASC
-            """,
-            (work_id,),
-        ).fetchall()
-        targets: list[tuple[str, int, int]] = []
-        for platform_cid, reply_count, collected_replies in rows:
-            expected = min(int(reply_count or 0), reply_limit)
-            if int(collected_replies or 0) < expected:
-                targets.append((str(platform_cid), expected, int(collected_replies or 0)))
-
-        adapter_name: str | None = None
-        reply_items: list[tuple[CommentItem, str]] = []
-        reply_gap = False
-        if targets:
-            if adapter is None:
-                try:
-                    adapter = get_registry().backend_for(CAP_COMMENT_REPLIES, platform=work.get("platform"))
-                except CollectorError as exc:
-                    reason = f"{getattr(exc, 'code', type(exc).__name__)}: {getattr(exc, 'message', str(exc))}"
-                    conn.execute(
-                        """
-                        UPDATE works
-                        SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s,
-                            comment_replies_gap = true
-                        WHERE id = %s
-                        """,
-                        (reason[:1000], work_id),
-                    )
-                    raise
-            adapter_name = getattr(adapter, "name", None)
-            for parent_cid, _expected, _existing in targets:
-                try:
-                    reply_page = adapter.fetch_comment_replies(
-                        platform_work_id, parent_cid, count=min(20, reply_limit)
-                    )
-                except (CapabilityNotConfiguredError, CollectorError) as exc:
-                    reason = f"{getattr(exc, 'code', type(exc).__name__)}: {getattr(exc, 'message', str(exc))}"
-                    retryable = bool(getattr(exc, "retryable", False)) and job.attempts < job.max_attempts
-                    next_status = "pending" if retryable else "failed"
-                    conn.execute(
-                        """
-                        UPDATE works
-                        SET comment_replies_sync_status = %s, comment_replies_sync_error = %s,
-                            comment_replies_gap = true
-                        WHERE id = %s
-                        """,
-                        (next_status, reason[:1000], work_id),
-                    )
-                    logger.warning(
-                        "comment_replies_sync.unavailable",
-                        extra={
-                            "event": "comment_replies_sync_unavailable",
-                            "work_id": work_id,
-                            "comment_id": parent_cid,
-                            "error": type(exc).__name__,
-                            "code": getattr(exc, "code", None),
-                        },
-                    )
-                    _set_replies_backoff(conn, current + timedelta(minutes=REPLIES_BACKOFF_MINUTES))
-                    raise
-                collected = 0
-                for reply in list(getattr(reply_page, "items", None) or []):
-                    if str(reply.comment_id) == parent_cid:
-                        continue
-                    reply_items.append((reply, parent_cid))
-                    collected += 1
-                    if collected >= reply_limit:
-                        break
-            if not reply_items:
-                reply_gap = True
-
-        upserted_ids: list[str] = []
-        with conn.transaction():
-            for reply, parent_cid in reply_items:
-                is_author = bool(author_uid and reply.author_sec_uid and str(reply.author_sec_uid) == str(author_uid))
-                upserted_ids.append(
-                    _upsert_comment(conn, work_id, reply, parent_fallback=parent_cid, is_author_reply=is_author, now=current)
-                )
-            conn.execute(
-                """
-                UPDATE works
-                SET comment_replies_sync_status = 'done', comment_replies_sync_error = NULL,
-                    comment_replies_synced_at = %s, comment_replies_gap = %s
-                WHERE id = %s
-                """,
-                (current, bool(reply_gap), work_id),
-            )
-        if not reply_gap:
-            _clear_replies_backoff(conn)
-        info = {
-            "work_id": work_id,
-            "targets": len(targets),
-            "replies_collected": len(upserted_ids),
-            "reply_gap": bool(reply_gap),
-        }
-        logger.info("comment_replies_sync.done", extra={"event": "comment_replies_sync_done", **info})
-        return HandlerResult(
-            items_count=len(upserted_ids),
-            adapter=adapter_name,
-            http_status=200,
-            request_info={"comment_replies_sync": info},
-        )
-    except PermanentJobError as exc:
-        conn.execute(
-            "UPDATE works SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s WHERE id = %s",
-            (str(exc)[:1000], work_id),
-        )
-        raise
-    except CollectorError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        reason = f"comment_replies_sync_failed: {type(exc).__name__}: {exc}"
-        conn.execute(
-            "UPDATE works SET comment_replies_sync_status = 'failed', comment_replies_sync_error = %s WHERE id = %s",
-            (reason[:1000], work_id),
-        )
         raise PermanentJobError(reason[:1000]) from None
 
 
@@ -879,14 +582,13 @@ def list_work_comments(
     sort: str = "digg_desc",
     q: str | None = None,
     min_digg: int | None = None,
-    only_replies: bool = False,
     intent_label: str | None = None,
     cluster_id: str | None = None,
     top_only: bool = False,
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any] | None:
-    """评论列表：默认主评论树（筛选应用于主评论与挂载回复），only_replies=true 时返回扁平二级回复。"""
+    """作品主评论列表：支持排序/搜索/高赞阈值/意图/聚类/神评筛选与分页（仅主评论）。"""
     exists = conn.execute("SELECT 1 FROM works WHERE id = %s", (work_id,)).fetchone()
     if exists is None:
         return None
@@ -897,66 +599,23 @@ def list_work_comments(
     conditions, params = _filter_conditions(
         work_id, q=q, min_digg=min_digg, intent_label=intent_label, cluster_id=cluster_id, top_only=top_only
     )
+    conditions = list(conditions) + ["c.parent_id IS NULL"]
     matched_total = int(conn.execute(f"SELECT count(*) FROM comments c WHERE {' AND '.join(conditions)}", params).fetchone()[0])
-
-    if only_replies:
-        reply_conditions = list(conditions) + ["c.parent_id IS NOT NULL"]
-        reply_params = list(params)
-        total = int(conn.execute(f"SELECT count(*) FROM comments c WHERE {' AND '.join(reply_conditions)}", reply_params).fetchone()[0])
-        rows = conn.execute(
-            f"SELECT {_COMMENT_COLUMNS} FROM comments c WHERE {' AND '.join(reply_conditions)} "
-            f"ORDER BY {_SORT_SQL[sort]} LIMIT %s OFFSET %s",
-            [*reply_params, page_size, (page - 1) * page_size],
-        ).fetchall()
-        items = [_serialize_comment(row, _COMMENT_KEYS) for row in rows]
-        for item in items:
-            if item["parent_id"]:
-                parent = conn.execute(
-                    "SELECT content, digg_count FROM comments WHERE work_id = %s AND platform_comment_id = %s",
-                    (work_id, item["parent_id"]),
-                ).fetchone()
-                item["parent_preview"] = ({"content": parent[0], "digg_count": int(parent[1] or 0)} if parent else None)
-        return {
-            "work_id": work_id,
-            "view": "replies",
-            "items": items,
-            "total": total,
-            "matched_total": total,
-            "page": page,
-            "page_size": page_size,
-            "pages": (total + page_size - 1) // page_size if total else 0,
-        }
-
-    main_conditions = list(conditions) + ["c.parent_id IS NULL"]
-    main_total = int(conn.execute(f"SELECT count(*) FROM comments c WHERE {' AND '.join(main_conditions)}", params).fetchone()[0])
     rows = conn.execute(
-        f"SELECT {_COMMENT_COLUMNS} FROM comments c WHERE {' AND '.join(main_conditions)} "
+        f"SELECT {_COMMENT_COLUMNS} FROM comments c WHERE {' AND '.join(conditions)} "
         f"ORDER BY {_SORT_SQL[sort]} LIMIT %s OFFSET %s",
         [*params, page_size, (page - 1) * page_size],
     ).fetchall()
     items = [_serialize_comment(row, _COMMENT_KEYS) for row in rows]
-    reply_conditions, reply_params = _filter_conditions(
-        work_id, q=q, min_digg=min_digg, intent_label=intent_label, cluster_id=cluster_id, top_only=top_only
-    )
-    for item in items:
-        if top_only:
-            item["replies"] = []
-            continue
-        reply_rows = conn.execute(
-            f"SELECT {_COMMENT_COLUMNS} FROM comments c WHERE {' AND '.join(reply_conditions)} AND c.parent_id = %s "
-            "ORDER BY c.digg_count DESC, c.publish_time ASC NULLS LAST, c.platform_comment_id ASC",
-            [*reply_params, item["platform_comment_id"]],
-        ).fetchall()
-        item["replies"] = [_serialize_comment(row, _COMMENT_KEYS) for row in reply_rows]
     return {
         "work_id": work_id,
-        "view": "tree",
+        "view": "list",
         "items": items,
-        "total": main_total,
+        "total": matched_total,
         "matched_total": matched_total,
         "page": page,
         "page_size": page_size,
-        "pages": (main_total + page_size - 1) // page_size if main_total else 0,
+        "pages": (matched_total + page_size - 1) // page_size if matched_total else 0,
     }
 
 
@@ -969,12 +628,11 @@ def export_work_comments(
     sort: str = "digg_desc",
     q: str | None = None,
     min_digg: int | None = None,
-    only_replies: bool = False,
     intent_label: str | None = None,
     cluster_id: str | None = None,
     top_only: bool = False,
 ) -> dict[str, Any] | None:
-    """导出评论（扁平行；行数 = 与列表一致的筛选命中总数 matched_total）。支持 CSV/XLSX 与脱敏。"""
+    """导出作品主评论（扁平行；行数 = 与列表一致的筛选命中总数 matched_total）。支持 CSV/XLSX 与脱敏。"""
     exists = conn.execute("SELECT 1 FROM works WHERE id = %s", (work_id,)).fetchone()
     if exists is None:
         return None
@@ -985,8 +643,7 @@ def export_work_comments(
     conditions, params = _filter_conditions(
         work_id, q=q, min_digg=min_digg, intent_label=intent_label, cluster_id=cluster_id, top_only=top_only
     )
-    if only_replies:
-        conditions = list(conditions) + ["c.parent_id IS NOT NULL"]
+    conditions = list(conditions) + ["c.parent_id IS NULL"]
     rows = conn.execute(
         f"SELECT {_COMMENT_COLUMNS} FROM comments c WHERE {' AND '.join(conditions)} "
         f"ORDER BY {_SORT_SQL[sort]} LIMIT %s",
@@ -995,33 +652,24 @@ def export_work_comments(
     if len(rows) > MAX_EXPORT_ROWS:
         raise ValueError(f"导出超过 {MAX_EXPORT_ROWS} 行上限，请缩小筛选范围")
     items = [_serialize_comment(row, _COMMENT_KEYS) for row in rows]
-    header = ["评论ID", "父评论ID", "层级", "评论者", "正文", "点赞数", "回复数", "IP属地", "发布时间", "作者回复", "意图标签", "标注方式", "是否需求", "是否神评", "引用标记"]
+    header = ["评论ID", "评论者", "正文", "点赞数", "回复数", "IP属地", "发布时间", "意图标签", "标注方式", "是否需求", "是否神评", "引用标记"]
     table: list[list[Any]] = []
     for index, item in enumerate(items, start=1):
-        level = "二级回复" if item["parent_id"] else "主评论"
         author = "匿名用户" if mask else (item["author_name"] or "")
-        base = [
-            item["platform_comment_id"],
-            item["parent_id"] or "",
-            level,
+        table.append([
+            f"R{index:04d}" if mask else item["platform_comment_id"],
             author,
             item["content"],
             int(item["digg_count"] or 0),
             int(item["reply_count"] or 0),
             item["ip_location"] or "",
             item["publish_time"].isoformat() if isinstance(item["publish_time"], datetime) else "",
-            "是" if item["is_author_reply"] else "否",
             INTENT_LABELS.get(item["intent_label"] or "", item["intent_label"] or ""),
             item["intent_label_method"] or "rule",
             "是" if item["is_demand"] else "否",
             "是" if item["is_top_comment"] else "否",
             item["quote_mark"] or "",
-        ]
-        if mask:
-            # 脱敏：去掉评论 ID / 父评论 ID / 昵称等平台标识，用行内序号代替
-            base[0] = f"R{index:04d}"
-            base[1] = "" if not item["parent_id"] else "（已脱敏）"
-        table.append(base)
+        ])
     if fmt == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\n")
@@ -1065,7 +713,6 @@ def _all_filter_conditions(
     min_digg: int | None = None,
     intent_label: str | None = None,
     top_only: bool = False,
-    only_replies: bool = False,
 ) -> tuple[list[str], list[Any]]:
     conditions = ["1=1"]
     params: list[Any] = []
@@ -1083,8 +730,6 @@ def _all_filter_conditions(
         params.append(intent_label)
     if top_only:
         conditions.append("c.is_top_comment = true")
-    if only_replies:
-        conditions.append("c.parent_id IS NOT NULL")
     return conditions, params
 
 
@@ -1116,7 +761,6 @@ def _all_comment_summary(conn: Any) -> dict[str, Any]:
     return {
         "total_comments": total,
         "main_comments": int(row[1] or 0),
-        "reply_comments": int(row[2] or 0),
         "works_with_comments": int(row[3] or 0),
         "total_works": int(row[4] or 0),
         "intent_distribution": distribution,
@@ -1129,19 +773,18 @@ def list_all_comments(
     sort: str = "digg_desc",
     q: str | None = None,
     min_digg: int | None = None,
-    only_replies: bool = False,
     intent_label: str | None = None,
     top_only: bool = False,
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
-    """全部作品评论（跨作品扁平列表，主评论与二级回复同列），带全局统计摘要。"""
+    """全部作品评论（跨作品主评论扁平列表），带全局统计摘要。"""
     if sort not in _SORT_SQL:
         raise ValueError(f"不支持的排序：{sort!r}（允许 digg_desc / time_desc / time_asc）")
     if page < 1 or page_size < 1 or page_size > MAX_COMMENT_PAGE_SIZE:
         raise ValueError(f"page 需 ≥1，page_size 需在 1–{MAX_COMMENT_PAGE_SIZE} 之间")
     conditions, params = _all_filter_conditions(
-        q=q, min_digg=min_digg, intent_label=intent_label, top_only=top_only, only_replies=only_replies
+        q=q, min_digg=min_digg, intent_label=intent_label, top_only=top_only
     )
     where_sql = " AND ".join(conditions)
     from_sql = "FROM comments c JOIN works w ON w.id = c.work_id JOIN accounts a ON a.id = w.account_id"
@@ -1171,17 +814,16 @@ def export_all_comments(
     sort: str = "digg_desc",
     q: str | None = None,
     min_digg: int | None = None,
-    only_replies: bool = False,
     intent_label: str | None = None,
     top_only: bool = False,
 ) -> dict[str, Any]:
-    """导出全部作品评论（扁平行，支持 CSV/XLSX 与脱敏）。"""
+    """导出全部作品主评论（扁平行，支持 CSV/XLSX 与脱敏）。"""
     if fmt not in ("csv", "xlsx"):
         raise ValueError("format 仅支持 csv 或 xlsx")
     if sort not in _SORT_SQL:
         raise ValueError(f"不支持的排序：{sort!r}")
     conditions, params = _all_filter_conditions(
-        q=q, min_digg=min_digg, intent_label=intent_label, top_only=top_only, only_replies=only_replies
+        q=q, min_digg=min_digg, intent_label=intent_label, top_only=top_only
     )
     from_sql = "FROM comments c JOIN works w ON w.id = c.work_id JOIN accounts a ON a.id = w.account_id"
     rows = conn.execute(
@@ -1192,34 +834,26 @@ def export_all_comments(
     if len(rows) > MAX_EXPORT_ROWS:
         raise ValueError(f"导出超过 {MAX_EXPORT_ROWS} 行上限，请缩小筛选范围")
     items = [_serialize_comment(row, _ALL_COMMENT_KEYS) for row in rows]
-    header = ["所属作品", "作品ID", "评论ID", "父评论ID", "层级", "评论者", "正文", "点赞数", "回复数", "IP属地", "发布时间", "作者回复", "意图标签", "标注方式", "是否需求", "是否神评", "引用标记"]
+    header = ["所属作品", "作品ID", "评论ID", "评论者", "正文", "点赞数", "回复数", "IP属地", "发布时间", "意图标签", "标注方式", "是否需求", "是否神评", "引用标记"]
     table: list[list[Any]] = []
     for index, item in enumerate(items, start=1):
-        level = "二级回复" if item["parent_id"] else "主评论"
         author = "匿名用户" if mask else (item["author_name"] or "")
-        row = [
+        table.append([
             item.get("work_title") or "",
             item.get("work_platform_work_id") or "",
-            item["platform_comment_id"],
-            item["parent_id"] or "",
-            level,
+            f"R{index:04d}" if mask else item["platform_comment_id"],
             author,
             item["content"],
             int(item["digg_count"] or 0),
             int(item["reply_count"] or 0),
             item["ip_location"] or "",
             item["publish_time"].isoformat() if isinstance(item["publish_time"], datetime) else "",
-            "是" if item["is_author_reply"] else "否",
             INTENT_LABELS.get(item["intent_label"] or "", item["intent_label"] or ""),
             item["intent_label_method"] or "rule",
             "是" if item["is_demand"] else "否",
             "是" if item["is_top_comment"] else "否",
             item["quote_mark"] or "",
-        ]
-        if mask:
-            row[2] = f"R{index:04d}"
-            row[3] = "" if not item["parent_id"] else "（已脱敏）"
-        table.append(row)
+        ])
     if fmt == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\n")

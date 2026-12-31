@@ -89,17 +89,6 @@ def trigger_comment_sync(work_id: str, request: Request) -> dict:
     return result
 
 
-@router.post("/{work_id}/comments/replies/sync", status_code=202)
-def trigger_comment_replies_sync(work_id: str, request: Request) -> dict:
-    """1.1.6 二级回复专项补采：主评论已完成采集且存在回复缺口时，仅补采二级回复。"""
-    normalized = _parse_work_id(work_id)
-    with _connect(request) as conn:
-        result = comment_service.enqueue_comment_replies_sync(conn, normalized)
-    if result is None:
-        raise not_found("work", work_id)
-    return result
-
-
 @router.post("/{work_id}/comments/cluster", status_code=202)
 def trigger_comment_cluster(work_id: str, request: Request) -> dict:
     """触发作品评论聚类 + 意图标注 + 需求清单（comment_cluster 任务，活跃去重）。"""
@@ -171,7 +160,6 @@ def list_work_comments(
     sort: str = Query(default="digg_desc", description="digg_desc / time_desc / time_asc"),
     q: str | None = Query(default=None, max_length=100),
     min_digg: int | None = Query(default=None, ge=0),
-    only_replies: bool = Query(default=False, description="仅看二级回复（扁平列表）"),
     intent_label: str | None = Query(default=None),
     cluster_id: str | None = Query(default=None),
     top_only: bool = Query(default=False, description="仅看神评候选"),
@@ -188,7 +176,6 @@ def list_work_comments(
                 sort=sort,
                 q=q,
                 min_digg=min_digg,
-                only_replies=only_replies,
                 intent_label=intent_label,
                 cluster_id=cluster_id,
                 top_only=top_only,
@@ -211,7 +198,6 @@ def export_work_comments(
     sort: str = Query(default="digg_desc"),
     q: str | None = Query(default=None, max_length=100),
     min_digg: int | None = Query(default=None, ge=0),
-    only_replies: bool = Query(default=False),
     intent_label: str | None = Query(default=None),
     cluster_id: str | None = Query(default=None),
     top_only: bool = Query(default=False),
@@ -228,7 +214,6 @@ def export_work_comments(
                 sort=sort,
                 q=q,
                 min_digg=min_digg,
-                only_replies=only_replies,
                 intent_label=intent_label,
                 cluster_id=cluster_id,
                 top_only=top_only,
@@ -301,7 +286,6 @@ def list_all_comments(
     sort: str = Query(default="digg_desc", description="digg_desc / time_desc / time_asc"),
     q: str | None = Query(default=None, max_length=100),
     min_digg: int | None = Query(default=None, ge=0),
-    only_replies: bool = Query(default=False, description="仅看二级回复"),
     intent_label: str | None = Query(default=None),
     top_only: bool = Query(default=False, description="仅看神评候选"),
     page: int = Query(default=1, ge=1),
@@ -315,7 +299,6 @@ def list_all_comments(
                 sort=sort,
                 q=q,
                 min_digg=min_digg,
-                only_replies=only_replies,
                 intent_label=intent_label,
                 top_only=top_only,
                 page=page,
@@ -333,7 +316,6 @@ def export_all_comments(
     sort: str = Query(default="digg_desc"),
     q: str | None = Query(default=None, max_length=100),
     min_digg: int | None = Query(default=None, ge=0),
-    only_replies: bool = Query(default=False),
     intent_label: str | None = Query(default=None),
     top_only: bool = Query(default=False),
 ) -> Response:
@@ -342,7 +324,7 @@ def export_all_comments(
         try:
             result = comment_service.export_all_comments(
                 conn, fmt=format, mask=mask, sort=sort, q=q, min_digg=min_digg,
-                only_replies=only_replies, intent_label=intent_label, top_only=top_only,
+                intent_label=intent_label, top_only=top_only,
             )
         except ValueError as exc:
             raise bad_request(str(exc)) from None

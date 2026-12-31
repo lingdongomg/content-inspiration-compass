@@ -61,40 +61,6 @@ class _FakeResolveAdapter:
         return self.result
 
 
-class _FakeCommentAdapter:
-    name = "fake-comments"
-
-    def __init__(self, replies: dict | None = None, *, error: Exception | None = None) -> None:
-        self.replies = replies or {}
-        self.error = error
-        self.main_calls: list = []
-        self.reply_calls: list[tuple[str, str]] = []
-
-    def fetch_comments(self, work_id, *, cursor=None, count=50):
-        self.main_calls.append((work_id, cursor, count))
-        return Page(items=[], next_cursor=None, has_more=False)
-
-    def fetch_comment_replies(self, work_id, comment_id, *, cursor=None, count=20):
-        self.reply_calls.append((work_id, comment_id))
-        if self.error is not None:
-            raise self.error
-        return Page(items=self.replies.get(comment_id, []), next_cursor=None, has_more=False)
-
-
-def _reply_item(cid: str, work_pid: str, parent: str, text: str) -> CommentItem:
-    return CommentItem(
-        platform="douyin",
-        comment_id=cid,
-        work_id=work_pid,
-        text=text,
-        parent_id=parent,
-        author_name="回复网友",
-        digg_count=5,
-        reply_count=0,
-        created_at=NOW,
-    )
-
-
 def _insert_account(conn, uid: str = "p0_acc", sec_uid: str | None = None) -> str:
     row = conn.execute(
         """
@@ -110,8 +76,8 @@ def _insert_work(conn, account_id: str, pid: str = "p0_work") -> str:
     row = conn.execute(
         """
         INSERT INTO works (platform, platform_work_id, account_id, title, description, digg, comment_count,
-                           comment_sync_status, comment_replies_gap, comment_replies_sync_status)
-        VALUES ('douyin', %s, %s, '测试作品', '测试作品', 10000, 10, 'done', true, 'none')
+                           comment_sync_status)
+        VALUES ('douyin', %s, %s, '测试作品', '测试作品', 10000, 10, 'done')
         RETURNING id::text
         """,
         (pid, account_id),
@@ -306,169 +272,17 @@ def test_direct_profile_url_still_returns_201_synchronously(conn, test_dsn):
     assert body["account"]["sec_uid"] == SEC_A
 
 
-# --------------------------------------------------------------------------- 1.1.6 二级回复专项
-
-
-def test_comment_replies_sync_api_enqueues_and_dedupes(conn, test_dsn):
-    account_id = _insert_account(conn, "p0_reply_acc")
-    work_id = _insert_work(conn, account_id, "p0_reply_w")
-    _insert_comment(conn, work_id, "c1", "求链接", reply_count=2)
-    client = _client(test_dsn)
-
-    first = client.post(f"/api/works/{work_id}/comments/replies/sync")
-    assert first.status_code == 202, first.text
-    body = first.json()
-    assert body["already_running"] is False
-    assert body["status"] == "pending"
-    assert body["job_id"]
-    row = conn.execute(
-        "SELECT job_type, dedupe_key, priority FROM collection_jobs WHERE id = %s", (body["job_id"],)
-    ).fetchone()
-    assert row == ("comment_replies_sync", f"comment_replies_sync:{work_id}", 6)
-    status = client.get(f"/api/works/{work_id}/comments/status").json()
-    assert status["replies_gap"] is True
-    assert status["replies_sync_status"] == "pending"
-
-    second = client.post(f"/api/works/{work_id}/comments/replies/sync").json()
-    assert second["already_running"] is True
-    assert second["job_id"] is None
-    assert conn.execute(
-        "SELECT count(*) FROM collection_jobs WHERE job_type = 'comment_replies_sync'"
-    ).fetchone()[0] == 1
-
-    assert client.post(f"/api/works/{uuid.uuid4()}/comments/replies/sync").status_code == 404
-
-
-def test_comment_replies_sync_collects_replies_without_refetching_main(conn, test_dsn):
-    account_id = _insert_account(conn, "p0_reply_ok_acc", sec_uid=SEC_A)
-    work_id = _insert_work(conn, account_id, "p0_reply_ok_w")
-    c1 = _insert_comment(conn, work_id, "c1", "求链接", reply_count=2)
-    c2 = _insert_comment(conn, work_id, "c2", "无回复的主评论", reply_count=0)
-    adapter = _FakeCommentAdapter(
-        replies={
-            "c1": [
-                _reply_item("r1", "p0_reply_ok_w", "c1", "同求链接"),
-                _reply_item("r2", "p0_reply_ok_w", "c1", "作者置顶有"),
-            ],
-            "c2": [_reply_item("r3", "p0_reply_ok_w", "c2", "不该请求的回复")],
-        }
-    )
-    result = comment_service.run_comment_replies_sync(
-        conn,
-        _job(queue.JOB_COMMENT_REPLIES_SYNC, work_id),
-        adapter=adapter,
-        settings=Settings(comment_replies_enabled=True, comment_reply_limit=20),
-        now=NOW,
-    )
-    # 只针对 reply_count>0 且未采满的主评论请求回复；不重拉主评论
-    assert adapter.main_calls == []
-    assert adapter.reply_calls == [("p0_reply_ok_w", "c1")]
-    assert result.items_count == 2
-    assert (result.request_info or {})["comment_replies_sync"]["replies_collected"] == 2
-
-    rows = conn.execute(
-        "SELECT platform_comment_id, parent_id, is_author_reply FROM comments WHERE work_id = %s AND parent_id IS NOT NULL ORDER BY platform_comment_id",
-        (work_id,),
-    ).fetchall()
-    assert [(r[0], r[1], r[2]) for r in rows] == [("r1", "c1", False), ("r2", "c1", False)]
-    assert conn.execute("SELECT count(*) FROM comments WHERE work_id = %s AND parent_id IS NULL", (work_id,)).fetchone()[0] == 2
-    status = comment_service.get_comment_status(conn, work_id)
-    assert status["replies_sync_status"] == "done"
-    assert status["replies_gap"] is False
-    assert status["collected_replies"] == 2
-    assert status["replies_synced_at"] == NOW
-    assert status["replies_sync_error"] is None
-    assert isinstance(c1, str) and isinstance(c2, str)
-
-
-def test_comment_replies_sync_keeps_gap_and_failure_state_when_endpoint_unavailable(conn):
-    account_id = _insert_account(conn, "p0_reply_fail_acc")
-    work_id = _insert_work(conn, account_id, "p0_reply_fail_w")
-    _insert_comment(conn, work_id, "c1", "求链接", reply_count=1)
-    err = CollectorRequestError("IDENTITY_POOL_EXHAUSTED", status=503, upstream_code="IDENTITY_POOL_EXHAUSTED", retryable=False)
-    comment_service.enqueue_comment_replies_sync(conn, work_id, now=NOW)
-
-    with pytest.raises(CollectorRequestError):
-        comment_service.run_comment_replies_sync(
-            conn,
-            _job(queue.JOB_COMMENT_REPLIES_SYNC, work_id),
-            adapter=_FakeCommentAdapter(error=err),
-            settings=Settings(comment_replies_enabled=True, comment_reply_limit=20),
-            now=NOW,
-        )
-    status = comment_service.get_comment_status(conn, work_id)
-    assert status["replies_sync_status"] == "failed"
-    assert "IDENTITY_POOL_EXHAUSTED" in status["replies_sync_error"]
-    assert status["replies_gap"] is True
-    assert status["collected_replies"] == 0
-
-    # 回复被配置关闭时也明确 failed，不伪造回复
-    with pytest.raises(PermanentJobError):
-        comment_service.run_comment_replies_sync(
-            conn,
-            _job(queue.JOB_COMMENT_REPLIES_SYNC, work_id),
-            adapter=_FakeCommentAdapter(),
-            settings=Settings(comment_replies_enabled=False, comment_reply_limit=20),
-            now=NOW,
-        )
-    status = comment_service.get_comment_status(conn, work_id)
-    assert status["replies_sync_status"] == "failed"
-    assert "comment_replies_disabled" in status["replies_sync_error"]
-
-
-def test_comment_replies_sync_retryable_error_returns_pending(conn):
-    account_id = _insert_account(conn, "p0_reply_retry_acc")
-    work_id = _insert_work(conn, account_id, "p0_reply_retry_w")
-    _insert_comment(conn, work_id, "c1", "求链接", reply_count=1)
-    err = CollectorRequestError("risk control", status=502, upstream_code="UPSTREAM_RISK_CONTROL", retryable=True)
-    with pytest.raises(CollectorRequestError):
-        comment_service.run_comment_replies_sync(
-            conn,
-            _job(queue.JOB_COMMENT_REPLIES_SYNC, work_id, attempts=1, max_attempts=3),
-            adapter=_FakeCommentAdapter(error=err),
-            settings=Settings(comment_replies_enabled=True, comment_reply_limit=20),
-            now=NOW,
-        )
-    status = comment_service.get_comment_status(conn, work_id)
-    assert status["replies_sync_status"] == "pending"
-    assert status["replies_gap"] is True
-
-
-def test_comment_replies_sync_empty_result_marks_gap(conn):
-    account_id = _insert_account(conn, "p0_reply_empty_acc")
-    work_id = _insert_work(conn, account_id, "p0_reply_empty_w")
-    _insert_comment(conn, work_id, "c1", "求链接", reply_count=1)
-    result = comment_service.run_comment_replies_sync(
-        conn,
-        _job(queue.JOB_COMMENT_REPLIES_SYNC, work_id),
-        adapter=_FakeCommentAdapter(replies={}),
-        settings=Settings(comment_replies_enabled=True, comment_reply_limit=20),
-        now=NOW,
-    )
-    assert result.items_count == 0
-    assert (result.request_info or {})["comment_replies_sync"]["reply_gap"] is True
-    status = comment_service.get_comment_status(conn, work_id)
-    assert status["replies_sync_status"] == "done"
-    assert status["replies_gap"] is True
-
-
-def test_worker_terminal_failure_reconciles_reply_sync_and_account_resolve(conn, test_dsn):
-    """Worker 因账号熔断/不可重试直接结束任务时，业务表不能停留在 pending。"""
+def test_worker_terminal_failure_reconciles_account_resolve(conn, test_dsn):
+    """Worker 因账号熔断/不可重试直接结束任务时，account_resolve 业务表不能停留在 pending。"""
     from app.jobs.handlers import HandlerRegistry
     from app.jobs.worker import Worker
 
-    account_id = _insert_account(conn, "p0_worker_acc")
-    work_id = _insert_work(conn, account_id, "p0_worker_w")
-    _insert_comment(conn, work_id, "c1", "求链接", reply_count=1)
-    comment_service.enqueue_comment_replies_sync(conn, work_id, now=NOW)
     resolve = accounts_service.submit_account_input(conn, SHORT_INPUT, now=NOW)
 
-    # 1) account_resolve（优先级 5，先被认领）：身份池熔断信号 → job failed + resolve failed
     def _raise_login_invalid(job):
         raise CollectorRequestError("pool exhausted", status=503, upstream_code="IDENTITY_POOL_EXHAUSTED", retryable=True)
 
     registry = HandlerRegistry()
-    registry.register(queue.JOB_COMMENT_REPLIES_SYNC, _raise_login_invalid)
     registry.register(queue.JOB_ACCOUNT_RESOLVE, _raise_login_invalid)
     worker = Worker(database_url=test_dsn, handlers=registry, poll_interval=0.05)
     worker.run_once(now=NOW)
@@ -477,15 +291,6 @@ def test_worker_terminal_failure_reconciles_reply_sync_and_account_resolve(conn,
     ).fetchone()
     assert row[0] == "failed"
     assert "IDENTITY_POOL_EXHAUSTED" in (row[1] or "")
-
-    # 2) comment_replies_sync：同样事件下 job failed + work replies_sync failed + 账号熔断
-    worker.run_once(now=NOW)
-    status = comment_service.get_comment_status(conn, work_id)
-    assert status["replies_sync_status"] == "failed"
-    assert "IDENTITY_POOL_EXHAUSTED" in status["replies_sync_error"]
-    assert status["replies_gap"] is True
-    assert conn.execute("SELECT status FROM collection_jobs WHERE job_type = 'comment_replies_sync'").fetchone()[0] == "failed"
-    assert conn.execute("SELECT status FROM accounts WHERE id = %s", (account_id,)).fetchone()[0] == "login_required"
 
 
 # --------------------------------------------------------------------------- 注册/队列一致性
@@ -497,8 +302,8 @@ def test_new_job_types_registered_and_valid():
     registry = HandlerRegistry()
     register_default_handlers(registry)
     assert "account_resolve" in registry
-    assert "comment_replies_sync" in registry
+    assert "comment_sync" in registry
+    assert "comment_replies_sync" not in registry
     assert queue.JOB_TARGET_TYPES["account_resolve"] == "all"
-    assert queue.JOB_TARGET_TYPES["comment_replies_sync"] == "work"
     assert queue.JOB_ACCOUNT_RESOLVE in queue.JOB_PRIORITIES
-    assert queue.JOB_COMMENT_REPLIES_SYNC in queue.JOB_PRIORITIES
+    assert "comment_replies_sync" not in queue.JOB_PRIORITIES

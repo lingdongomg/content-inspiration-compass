@@ -48,8 +48,6 @@ class Settings(BaseSettings):
 
     # T6 评论区挖掘：采集上限 / 规则阈值 / 每日配额 / 聚类 / 问答
     comment_main_limit: int = 100
-    comment_reply_limit: int = 20
-    comment_replies_enabled: bool = True
     comment_high_like_threshold: int = 50
     comment_daily_quota: int = 30
     comment_cluster_max_k: int = 6

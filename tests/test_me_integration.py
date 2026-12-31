@@ -543,7 +543,7 @@ def test_my_work_comment_backflow_reuses_t6_pipeline(conn, test_dsn):
         def fetch_comment_replies(self, work_id, comment_id, *, cursor=None, count=20):
             return Page(items=[], next_cursor=None, has_more=False)
 
-    settings = Settings(database_url=test_dsn, comment_replies_enabled=False, comment_high_like_threshold=50)
+    settings = Settings(database_url=test_dsn, comment_high_like_threshold=50)
     job_row = queue.JobRow(
         id=str(uuid.uuid4()), job_type=queue.JOB_COMMENT_SYNC, target_type="work", target_id=linked_work_id,
         dedupe_key=None, priority=6, status="running", attempts=1, max_attempts=3, scheduled_for=None,

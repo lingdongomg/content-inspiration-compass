@@ -141,7 +141,10 @@ def enqueue_work_discover_tick(conn: Any, *, now: datetime | None = None) -> lis
 
 
 def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> list[str]:
-    """扫描近 7 天作品：首见 ≤72h 且近 6h 无快照，或首见 3–7 天且近 24h 无快照 → 入队快照任务。"""
+    """扫描近 7 天作品：首见 ≤72h 且近 6h 无快照，或首见 3–7 天且近 24h 无快照 → 入队快照任务。
+
+    近 7 天曾因作品被删除/不可见（采集器 `NOT_FOUND`）失败的作品跳过，避免每个快照周期重复失败。
+    """
     current = ensure_utc(now)
     rows = conn.execute(
         """
@@ -159,10 +162,18 @@ def enqueue_work_snapshot_tick(conn: Any, *, now: datetime | None = None) -> lis
                  AND NOT EXISTS (SELECT 1 FROM work_snapshots s
                                  WHERE s.work_id = w.id AND s.captured_at > %s - interval '24 hours'))
           )
+          AND NOT EXISTS (
+                SELECT 1 FROM collection_jobs j
+                WHERE j.job_type = 'work_snapshot' AND j.target_type = 'work'
+                  AND j.target_id = w.id::text
+                  AND j.status IN ('failed', 'dead')
+                  AND j.last_error LIKE 'NOT_FOUND:%%'
+                  AND j.created_at >= %s - interval '7 days'
+          )
         ORDER BY w.first_seen_at DESC
         LIMIT 500
         """,
-        (current, current, current, current, current, current),
+        (current, current, current, current, current, current, current),
     ).fetchall()
     enqueued: list[str] = []
     for (work_id,) in rows:

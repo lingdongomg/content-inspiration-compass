@@ -426,6 +426,28 @@ def test_work_snapshot_tick_selects_only_due_works(conn):
     assert enqueue_work_snapshot_tick(conn, now=now) == []
 
 
+def test_work_snapshot_tick_skips_works_with_terminal_not_found_failure(conn):
+    account_id = _insert_account(conn, "sec_snap_404")
+    now = T0
+    gone = conn.execute(
+        "INSERT INTO works (platform, platform_work_id, account_id, first_seen_at) VALUES ('douyin', 'w_gone', %s, %s) RETURNING id::text",
+        (account_id, now - timedelta(hours=2)),
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO collection_jobs (job_type, target_type, target_id, status, attempts, last_error, created_at, finished_at) "
+        "VALUES ('work_snapshot', 'work', %s, 'failed', 1, 'NOT_FOUND: The requested resource does not exist.', %s, %s)",
+        (gone, now - timedelta(minutes=30), now - timedelta(minutes=30)),
+    )
+    alive = conn.execute(
+        "INSERT INTO works (platform, platform_work_id, account_id, first_seen_at) VALUES ('douyin', 'w_alive', %s, %s) RETURNING id::text",
+        (account_id, now - timedelta(hours=2)),
+    ).fetchone()[0]
+    enqueued = enqueue_work_snapshot_tick(conn, now=now)
+    assert len(enqueued) == 1
+    target = conn.execute("SELECT target_id FROM collection_jobs WHERE id = %s", (enqueued[0],)).fetchone()[0]
+    assert target == alive
+
+
 def _registry_with_all_scheduled_handlers() -> HandlerRegistry:
     registry = HandlerRegistry()
     for job_type in ("hot_snapshot", "account_sync", "work_discover", "work_snapshot"):

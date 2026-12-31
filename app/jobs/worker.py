@@ -45,11 +45,7 @@ class Worker:
 
     def _finalize_terminal_failure(self, conn, job, error: str, *, now: datetime) -> None:
         """P0 遗留任务：Worker 把任务判为 nonretryable/耗尽（含账号熔断）时，同步业务表终态避免卡住 pending。"""
-        if job.job_type == queue.JOB_COMMENT_REPLIES_SYNC:
-            from app.comments.service import mark_comment_replies_sync_failed
-
-            mark_comment_replies_sync_failed(conn, job.target_id, error)
-        elif job.job_type == queue.JOB_ACCOUNT_RESOLVE:
+        if job.job_type == queue.JOB_ACCOUNT_RESOLVE:
             from app.accounts.service import mark_resolve_job_failed
 
             mark_resolve_job_failed(conn, (job.payload or {}).get("resolve_id"), error, now=now)

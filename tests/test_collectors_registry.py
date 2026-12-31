@@ -113,22 +113,17 @@ def test_capability_routing_sends_works_to_a_and_comments_to_b(monkeypatch):
         assert board.items[0].word == "A 侧热词"
 
 
-def test_default_endpoints_file_is_valid_and_routes_replies_to_candidate_a():
+def test_default_endpoints_file_has_no_reply_capability():
     registry = CollectorRegistry.from_file(env={})
     routing = registry.routing()
     assert routing["profile"] == routing["works"] == routing["work_detail"] == "douyin_api"
     assert routing["comments"] == routing["hot_board"] == "douyin_api"
-    # 1.1.6：默认将二级回复路由到候选 A，手动补采任务可单独重试；端点不可用时仍自动降级标注缺口
-    assert routing["comment_replies"] == "douyin_api"
-    replies = registry.backend_for("comment_replies")
-    assert isinstance(replies, DouyinAPIBackend)
-    assert "comment_replies" in replies.capabilities()
-    assert registry.backend_for("comment_replies") is registry.backend_for("comments")
-
-    # B 已定义但默认不参与任何路由；可显式取用（用于 1.1.6 验证或改路由替换候选 A）
-    td = registry.adapter("tiktok_downloader")
-    assert isinstance(td, TikTokDownloaderBackend)
-    assert td.capabilities() == frozenset({"comments", "comment_replies"})
+    # 二级回复采集已下线：默认配置不再路由 comment_replies，也不声明回复能力
+    assert "comment_replies" not in routing
+    comments = registry.backend_for("comments")
+    assert isinstance(comments, DouyinAPIBackend)
+    assert "comment_replies" not in comments.capabilities()
+    assert "tiktok_downloader" not in set(routing.values())
 
     a = registry.backend_for("hot_board")
     assert isinstance(a, DouyinAPIBackend)

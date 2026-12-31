@@ -18,7 +18,6 @@ import {
   listWorks,
   triggerAutoCollectComments,
   triggerCommentCluster,
-  triggerCommentRepliesSync,
   triggerCommentSync,
   updateCommentQuoteMark,
   type CommentInsights,
@@ -99,7 +98,6 @@ const DEFAULT_FILTERS: CommentListQuery = {
   sort: "digg_desc",
   q: "",
   min_digg: "",
-  only_replies: false,
   intent_label: "",
   top_only: false,
 };
@@ -126,10 +124,8 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   const [minDiggInput, setMinDiggInput] = useState("");
   const [page, setPage] = useState(1);
   const [clusterFilterLabel, setClusterFilterLabel] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const [syncBusy, setSyncBusy] = useState(false);
-  const [repliesBusy, setRepliesBusy] = useState(false);
   const [clusterBusy, setClusterBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -141,7 +137,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   const [qaError, setQaError] = useState<string | null>(null);
 
   const prevSyncRef = useRef<string | null>(null);
-  const prevRepliesRef = useRef<string | null>(null);
   const prevClusterRef = useRef<string | null>(null);
   // 非嵌入式场景下 workId 为空 = 「全部作品评论」模式
   const isAllMode = !fixedWorkId && !workId;
@@ -284,7 +279,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     setQInput("");
     setMinDiggInput("");
     setPage(1);
-    setExpanded({});
     setQuestion("");
     setClusterFilterLabel(null);
     setQaResult(null);
@@ -293,7 +287,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     setAutoCollectBusy(false);
     if (!workId) setTab("list");
     prevSyncRef.current = null;
-    prevRepliesRef.current = null;
     prevClusterRef.current = null;
     if (workId) void loadStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -317,8 +310,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
     const active =
       status.status === "pending" ||
       status.status === "running" ||
-      status.replies_sync_status === "pending" ||
-      status.replies_sync_status === "running" ||
       status.cluster_status === "pending" ||
       status.cluster_status === "running";
     if (!active || !workId) return;
@@ -329,30 +320,14 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
   useEffect(() => {
     if (!status) return;
     const syncTerminal = status.status === "done" || status.status === "failed";
-    const repliesTerminal = status.replies_sync_status === "done" || status.replies_sync_status === "failed";
     const clusterTerminal = status.cluster_status === "done" || status.cluster_status === "failed";
     const syncChanged = prevSyncRef.current !== null && prevSyncRef.current !== status.status && syncTerminal;
-    const repliesChanged =
-      prevRepliesRef.current !== null && prevRepliesRef.current !== status.replies_sync_status && repliesTerminal;
     const clusterChanged = prevClusterRef.current !== null && prevClusterRef.current !== status.cluster_status && clusterTerminal;
     if (syncChanged) {
       setNotice(
         status.status === "done"
-          ? { text: `评论采集完成：已入库 ${status.collected_total} 条${status.replies_gap ? "（二级回复端点不可用，已按主评论 + 缺口标注降级）" : ""}。`, tone: "ok" }
+          ? { text: `评论采集完成：已入库 ${status.collected_total} 条主评论。`, tone: "ok" }
           : { text: `评论采集失败：${status.error || "未知原因"}`, tone: "error" },
-      );
-      setReloadTick((tick) => tick + 1);
-    }
-    if (repliesChanged) {
-      setNotice(
-        status.replies_sync_status === "done"
-          ? {
-              text: status.replies_gap
-                ? "二级回复补采完成，但回复端点仍不可用，已保持主评论 + 缺口标注降级。"
-                : "二级回复补采完成，已回填挂载到对应主评论下。",
-              tone: status.replies_gap ? "error" : "ok",
-            }
-          : { text: `二级回复补采失败：${status.replies_sync_error || "回复端点暂不可用"}`, tone: "error" },
       );
       setReloadTick((tick) => tick + 1);
     }
@@ -365,12 +340,10 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
       setReloadTick((tick) => tick + 1);
     }
     prevSyncRef.current = status.status;
-    prevRepliesRef.current = status.replies_sync_status;
     prevClusterRef.current = status.cluster_status;
   }, [status]);
 
   const syncActive = status?.status === "pending" || status?.status === "running";
-  const repliesActive = status?.replies_sync_status === "pending" || status?.replies_sync_status === "running";
   const clusterActive = status?.cluster_status === "pending" || status?.cluster_status === "running";
 
   const handleSync = useCallback(async () => {
@@ -381,7 +354,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
       const res = await triggerCommentSync(workId);
       prevSyncRef.current = res.status;
       setNotice({
-        text: res.already_running ? "该作品的评论采集任务已在进行中，完成后自动刷新。" : "已提交评论采集任务（主评论 Top N + 二级回复，回复不可用时自动降级并标注缺口）。",
+        text: res.already_running ? "该作品的评论采集任务已在进行中，完成后自动刷新。" : "已提交评论采集任务（主评论 Top N，分页拉取）。",
         tone: "ok",
       });
       await loadStatus();
@@ -391,27 +364,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
       setSyncBusy(false);
     }
   }, [workId, syncBusy, loadStatus]);
-
-  const handleRepliesSync = useCallback(async () => {
-    if (!workId || repliesBusy) return;
-    setRepliesBusy(true);
-    setNotice(null);
-    try {
-      const res = await triggerCommentRepliesSync(workId);
-      prevRepliesRef.current = res.status;
-      setNotice({
-        text: res.already_running
-          ? "二级回复补采任务已在进行中，完成后自动刷新。"
-          : "已提交二级回复补采任务（仅补采回复，不重拉主评论；仍失败则保持缺口标注降级）。",
-        tone: "ok",
-      });
-      await loadStatus();
-    } catch (err) {
-      setNotice({ text: `提交二级回复补采失败：${errorMessage(err)}`, tone: "error" });
-    } finally {
-      setRepliesBusy(false);
-    }
-  }, [workId, repliesBusy, loadStatus]);
 
   const handleCluster = useCallback(async () => {
     if (!workId || clusterBusy) return;
@@ -610,7 +562,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
           <div>
             <h1 className="text-xl font-semibold text-ink">评论洞察</h1>
             <p className="mt-1 text-[13px] text-ink-2">
-              高价值作品评论采集（主评论 + 二级回复降级缺口）、评论检索与导出、语义聚类与 8 类意图标注、显式需求清单、高赞神评、带引用的评论问答。
+              高价值作品主评论采集、评论检索与导出、语义聚类与 8 类意图标注、显式需求清单、高赞神评、带引用的评论问答。
             </p>
           </div>
           <Link href="/jobs" className="btn-ghost px-3 py-1.5 text-xs">
@@ -687,17 +639,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                 <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={!workId || syncBusy || syncActive} onClick={() => void handleSync()}>
                   {syncActive ? "采集中…" : status?.status === "done" ? "补采评论" : "采集评论"}
                 </button>
-                {status && (status.replies_gap || status.replies_sync_status !== "none") ? (
-                  <button
-                    type="button"
-                    className="btn-ghost px-3 py-1.5 text-xs"
-                    disabled={!workId || repliesBusy || repliesActive}
-                    onClick={() => void handleRepliesSync()}
-                    title="仅补采二级回复（1.1.6 专项）：不重拉主评论；回复端点仍不可用时保持缺口标注，不伪造数据"
-                  >
-                    {repliesActive ? "补采回复中…" : "补采二级回复"}
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   className="btn-ghost px-3 py-1.5 text-xs"
@@ -716,13 +657,8 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
             <span className="chip bg-sky-50 text-sky-700">全部作品</span>
             <span>
-              已采 {formatCount(allListData.summary.total_comments)} 条（主评论 {formatCount(allListData.summary.main_comments)} · 二级回复 {formatCount(allListData.summary.reply_comments)}）· 覆盖 {allListData.summary.works_with_comments} / {allListData.summary.total_works} 条作品
+              已采 {formatCount(allListData.summary.total_comments)} 条主评论 · 覆盖 {allListData.summary.works_with_comments} / {allListData.summary.total_works} 条作品
             </span>
-            {allListData.summary.reply_comments === 0 ? (
-              <span className="chip bg-amber-50 text-amber-800" title="二级回复端点受上游风控不可用，当前按主评论 + 缺口标注降级；选择具体作品可查看/重试补采">
-                二级回复缺口（上游风控降级）
-              </span>
-            ) : null}
             <span className="text-[11px] text-ink-3">提示：选择具体作品可查看聚类、需求清单、神评与带引用问答；本页支持一次查看与导出全部作品评论</span>
           </div>
         ) : null}
@@ -732,21 +668,10 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
             <span className={clsx("chip", status.status === "done" ? "bg-emerald-50 text-emerald-700" : status.status === "failed" ? "bg-rose-50 text-rose-700" : status.status === "none" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-700")}>
               采集：{statusLabel}
             </span>
-            <span>已采 {formatCount(status.collected_total)} 条（主评论 {formatCount(status.collected_main)} · 二级回复 {formatCount(status.collected_replies)}）</span>
+            <span>已采 {formatCount(status.collected_total)} 条主评论</span>
             <span className={clsx("chip", status.cluster_status === "done" ? "bg-emerald-50 text-emerald-700" : status.cluster_status === "failed" ? "bg-rose-50 text-rose-700" : status.cluster_status === "none" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-700")}>
               聚类：{clusterLabel}
             </span>
-            {status.replies_gap ? (
-              <span className="chip bg-amber-50 text-amber-800" title="二级回复采集端点不可用（风控），已按主评论 + 缺口标注降级，未伪造回复数据；端点恢复后可点击「补采二级回复」">
-                二级回复缺口（已降级标注）
-              </span>
-            ) : null}
-            {repliesActive ? (
-              <span className="chip bg-amber-50 text-amber-700">二级回复补采中</span>
-            ) : null}
-            {status.replies_sync_status === "failed" && status.replies_sync_error ? (
-              <span className="text-rose-700">回复补采失败：{status.replies_sync_error}</span>
-            ) : null}
             {status.collected_at ? <span className="text-[11px] text-ink-3">采集于 {formatDateTime(status.collected_at)}</span> : null}
             {status.status === "failed" && status.error ? <span className="text-rose-700">失败原因：{status.error}</span> : null}
             {status.cluster_status === "failed" && status.cluster_error ? <span className="text-rose-700">聚类失败：{status.cluster_error}</span> : null}
@@ -851,18 +776,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                     <label className="flex items-center gap-1.5">
                       <input
                         type="checkbox"
-                        checked={Boolean(filters.only_replies)}
-                        onChange={(event) => {
-                          setFilters((prev) => ({ ...prev, only_replies: event.target.checked }));
-                          setPage(1);
-                        }}
-                        className="h-3.5 w-3.5 rounded border-line accent-brand"
-                      />
-                      仅看二级回复
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
                         checked={Boolean(filters.top_only)}
                         onChange={(event) => {
                           setFilters((prev) => ({ ...prev, top_only: event.target.checked }));
@@ -904,8 +817,8 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                   {activeListData ? (
                     <span className="ml-auto text-[11px] text-ink-3">
                       {isAllMode
-                        ? `筛选命中 ${formatCount(activeListData.matched_total)} 条（全部作品${filters.only_replies ? " · 仅二级回复" : ""}）`
-                        : `筛选命中 ${formatCount(activeListData.matched_total)} 条（主评论 ${formatCount(activeListData.total)} 条）`}
+                        ? `筛选命中 ${formatCount(activeListData.matched_total)} 条（全部作品主评论）`
+                        : `筛选命中 ${formatCount(activeListData.matched_total)} 条`}
                     </span>
                   ) : null}
                 </div>
@@ -951,10 +864,6 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
               ) : activeListData ? (
                 <div className="space-y-2.5">
                   {activeListData.items.map((comment) => {
-                    const replies = comment.replies ?? [];
-                    const isOpen = Boolean(expanded[comment.id]);
-                    const replyView: "tree" | "replies" = activeListData.view === "replies" ? "replies" : "tree";
-                    const showReplies = replies.length > 0 && (isOpen || replyView === "replies");
                     return (
                       <div key={comment.id} className="panel p-3.5">
                         {isAllMode && "work_id" in comment ? (
@@ -963,25 +872,9 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                               《{(comment.work_title || comment.work_platform_work_id || "未命名作品").slice(0, 42)}》
                             </Link>
                             <span>· {comment.work_author || "未知作者"}</span>
-                            {comment.parent_id ? <span className="chip bg-slate-100 text-slate-600">二级回复</span> : null}
-                          </div>
-                        ) : null}
-                        {replyView === "replies" && comment.parent_preview ? (
-                          <div className="mb-2 rounded-lg bg-surface-2/60 px-2.5 py-1.5 text-[11px] text-ink-3">
-                            父评论：{comment.parent_preview.content.slice(0, 80)}（赞 {comment.parent_preview.digg_count}）
                           </div>
                         ) : null}
                         <CommentBody comment={comment} />
-                        {replyToggleLine(replies, replyView, () => setExpanded((prev) => ({ ...prev, [comment.id]: !isOpen })), isOpen)}
-                        {showReplies ? (
-                          <div className="mt-2.5 space-y-2 border-l-2 border-line pl-3">
-                            {replies.map((reply) => (
-                              <div key={reply.id}>
-                                <CommentBody comment={reply} isReply />
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
                       </div>
                     );
                   })}
@@ -1030,7 +923,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                 <>
                   {/* 指标卡 */}
                   <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <MetricTile label="评论总数" value={formatCount(insights.counts.total)} hint={`主评论 ${insights.counts.main} · 回复 ${insights.counts.replies}`} />
+                    <MetricTile label="评论总数" value={formatCount(insights.counts.total)} hint={`主评论 ${insights.counts.main}`} />
                     <MetricTile label="有效评论" value={formatCount(insights.counts.effective_total)} hint={`有效主评论 ${insights.counts.effective_main}`} />
                     <MetricTile
                       label="评论需求密度"
@@ -1116,7 +1009,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                               type="button"
                               className="btn-ghost mt-2 px-2.5 py-1 text-xs"
                               onClick={() => {
-                                setFilters((prev) => ({ ...prev, cluster_id: cluster.id, only_replies: false, top_only: false }));
+                                setFilters((prev) => ({ ...prev, cluster_id: cluster.id, top_only: false }));
                                 setClusterFilterLabel(`${cluster.label}（${cluster.comment_count} 条）`);
                                 setPage(1);
                                 setTab("list");
@@ -1196,7 +1089,7 @@ export function CommentsWorkspace({ fixedWorkId }: { fixedWorkId?: string } = {}
                   <section className="panel p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-ink">高赞神评（{insights.top_comments.length} 条 · 阈值 ≥ 作品点赞 × {(insights.metrics.top_ratio * 100).toFixed(0)}%）</h2>
-                      <span className="text-[11px] text-ink-3">仅主评论、非作者回复；可标记为「可复用金句 / 钩子」并一键生成灵感卡</span>
+                      <span className="text-[11px] text-ink-3">仅主评论；可标记为「可复用金句 / 钩子」并一键生成灵感卡</span>
                     </div>
                     {insights.top_comments.length === 0 ? (
                       <p className="mt-2 text-xs text-ink-3">暂无神评候选（作品点赞为 0 或评论点赞未达阈值）。</p>
@@ -1347,32 +1240,15 @@ function MetricTile({ label, value, hint }: { label: string; value: string; hint
   );
 }
 
-function replyToggleLine(
-  replies: CommentRecord[],
-  view: "tree" | "replies",
-  onToggle: () => void,
-  isOpen: boolean,
-): ReactNode {
-  if (view === "replies" || replies.length === 0) return null;
-  return (
-    <button type="button" className="mt-2 text-[11px] font-medium text-brand-strong hover:underline" onClick={onToggle}>
-      {isOpen ? "收起回复" : `展开 ${replies.length} 条回复`}
-    </button>
-  );
-}
-
-function CommentBody({ comment, isReply = false }: { comment: CommentRecord; isReply?: boolean }) {
+function CommentBody({ comment }: { comment: CommentRecord }) {
   const intentLabel = comment.intent_label_label ?? INTENT_LABEL[comment.intent_label ?? "other"] ?? "未标注";
   return (
     <div>
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-3">
         <span className="font-medium text-ink-2">{comment.author_name || "匿名用户"}</span>
         <span>赞 {formatCount(comment.digg_count)}</span>
-        <span>回复 {formatCount(comment.reply_count)}</span>
         {comment.ip_location ? <span>IP {comment.ip_location}</span> : null}
         {comment.publish_time ? <span>{formatDateTime(comment.publish_time)}</span> : null}
-        {comment.is_author_reply ? <span className="chip bg-sky-50 text-sky-700">作者回复</span> : null}
-        {isReply ? <span className="chip bg-slate-100 text-slate-600">二级回复</span> : null}
         {comment.intent_label ? (
           <>
             <span className="chip bg-slate-100 text-slate-700">{intentLabel}</span>
